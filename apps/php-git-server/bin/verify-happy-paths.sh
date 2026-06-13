@@ -790,7 +790,7 @@ read -r revoked_key revoked_key_id revoked_key_hash < <(
 		echo $created["token"], " ", $record["id"], " ", $record["token_hash"], PHP_EOL;
 	'
 )
-[[ "$revoked_key" == csrt_* ]]
+[[ "$revoked_key" == pgs_* ]]
 [[ "$revoked_key_hash" =~ ^[0-9a-f]{64}$ ]]
 [[ "$revoked_key_hash" == "$(printf '%s' "$revoked_key" | sha256sum | awk '{print $1}')" ]]
 [[ "$revoked_key_hash" != "$revoked_key" ]]

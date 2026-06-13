@@ -151,7 +151,7 @@ final class App {
 		if (preg_match('/^Bearer\s+(.+)$/i', $authorization, $matches)) {
 			$bearer = trim($matches[1]);
 			$provisioningToken = $this->tokens->authenticate($bearer);
-			if ($provisioningToken === null && str_starts_with($bearer, 'csrt_')) {
+			if ($provisioningToken === null && str_starts_with($bearer, TokenRepository::TOKEN_PREFIX)) {
 				$this->problemJson(401, 'invalid_token');
 				return;
 			}

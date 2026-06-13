@@ -9,11 +9,13 @@ use DateInterval;
 use DateTimeImmutable;
 
 final class TokenRepository {
+	public const TOKEN_PREFIX = 'pgs_';
+
 	public function __construct(private readonly Database $db) {}
 
 	public function create(string $label, string $repoPattern, array $scopes, ?int $ttlSeconds): array {
 		RepoPattern::assertValid($repoPattern);
-		$token = 'csrt_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+		$token = self::TOKEN_PREFIX . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
 		$hash = hash('sha256', $token);
 		$now = new DateTimeImmutable();
 		$expires = $ttlSeconds === null ? null : $now->add(new DateInterval('PT' . $ttlSeconds . 'S'));

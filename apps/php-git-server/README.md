@@ -32,7 +32,7 @@ git remote add origin https://auth@site.com/arbitrary/repo-name
 For non-interactive local testing, the same key can be embedded as the password:
 
 ```bash
-git remote add origin http://auth:csrt_...@localhost:8080/test/example
+git remote add origin http://auth:pgs_...@localhost:8080/test/example
 ```
 
 ## API Provisioning Flow
@@ -41,7 +41,7 @@ git remote add origin http://auth:csrt_...@localhost:8080/test/example
 
 ```bash
 curl -X POST http://localhost:8080/api/repos \
-  -H "Authorization: Bearer csrt_..." \
+  -H "Authorization: Bearer pgs_..." \
   -H "Content-Type: application/json" \
   -d '{"id":"test/example","defaultBranch":"main"}'
 ```
@@ -52,7 +52,7 @@ The response includes a short-lived repo-scoped JWT and authenticated Git remote
 
 ```bash
 curl -X POST http://localhost:8080/api/tokens/exchange \
-  -H "Authorization: Bearer csrt_..." \
+  -H "Authorization: Bearer pgs_..." \
   -H "Content-Type: application/json" \
   -d '{"repo":"test/example","scopes":["git:read","git:write"],"ttl":3600}'
 ```
