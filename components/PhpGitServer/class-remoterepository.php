@@ -219,6 +219,10 @@ class RemoteRepository {
 	}
 
 	public function get_archive_stream( $options = array() ) {
+		if ( ! isset( $options['ref'] ) ) {
+			$options['ref'] = $this->defaultBranch;
+		}
+
 		return $this->client->request_repo_raw( $this->id, 'POST', '/archive', $options );
 	}
 
@@ -232,6 +236,9 @@ class RemoteRepository {
 			$query = array();
 		}
 		$query['pattern'] = $pattern;
+		if ( ! isset( $options['rev'] ) ) {
+			$options['rev'] = $options['ref'] ?? $this->defaultBranch;
+		}
 
 		return $this->client->request_repo( $this->id, 'POST', '/grep', array_merge( $options, array( 'query' => $query ) ) );
 	}

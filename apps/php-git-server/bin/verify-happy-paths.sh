@@ -1144,6 +1144,16 @@ $assert( ( $commit['author_name'] ?? '' ) === 'Codex', 'SDK get_commit omitted a
 $assert( str_contains( $commit['payload'] ?? '', 'author Codex <codex@example.test>' ), 'SDK get_commit omitted commit payload' );
 $blame = $repo->get_blame( array( 'path' => 'docs/blame.txt', 'range' => '2,+1' ) );
 $assert( ( $blame['lines'][0]['author_name'] ?? '' ) === 'Beta Author', 'SDK blame did not return historical author' );
+$grep = $repo->grep( 'hello' );
+$assert( ( $grep['query']['pattern'] ?? '' ) === 'hello', 'SDK grep returned the wrong query pattern' );
+$assert( ( $grep['repo']['ref'] ?? '' ) === 'main', 'SDK grep did not use the default rev' );
+$assert(
+	(bool) array_filter(
+		$grep['matches'] ?? array(),
+		static fn ( $entry ) => ( $entry['path'] ?? '' ) === 'docs/hello.txt'
+	),
+	'SDK grep did not return docs/hello.txt'
+);
 $archive = $repo->get_archive_stream( array( 'include_globs' => array( 'docs/**' ) ) );
 $assert( strlen( $archive ) > 10 && substr( $archive, 0, 2 ) === "\x1f\x8b", 'SDK archive stream was not gzip data' );
 
