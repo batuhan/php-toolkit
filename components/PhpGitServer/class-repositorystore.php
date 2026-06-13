@@ -182,17 +182,14 @@ class RepositoryStore {
 			}
 			$name       = substr( $ref, strlen( $prefix ) );
 			$branches[] = array(
-				'name' => substr( $ref, strlen( $prefix ) ),
-				'sha'  => $sha,
-				'head_sha' => $sha,
-				'ref'  => $ephemeral ? 'refs/heads/' . substr( $ref, strlen( $prefix ) ) : $ref,
-				'cursor' => 'b_' . substr( sha1( $name . "\n" . $sha ), 0, 12 ),
+				'name'       => $name,
+				'head_sha'   => $sha,
+				'cursor'     => 'b_' . substr( sha1( $name . "\n" . $sha ), 0, 12 ),
 				'created_at' => $metadata['created_at'] ?? null,
-				'target_is_ephemeral' => $ephemeral,
 			);
 		}
 
-		return $this->paginate( 'branches', $branches, $options );
+		return $this->strict_paginate( 'branches', $branches, $options );
 	}
 
 	public function create_branch( $id, $name, $from = null, $options = array() ) {
@@ -1132,7 +1129,7 @@ class RepositoryStore {
 			}
 		);
 
-		return $this->paginate( 'tags', $tags, $options );
+		return $this->strict_paginate( 'tags', $tags, $options );
 	}
 
 	public function delete_tag( $id, $name ) {
@@ -2388,6 +2385,23 @@ class RepositoryStore {
 			'has_more'     => $next < count( $items ),
 			'hasMore'      => $next < count( $items ),
 		);
+	}
+
+	private function strict_paginate( $key, $items, $options ) {
+		$limit  = min( 100, max( 1, (int) ( $options['limit'] ?? 20 ) ) );
+		$cursor = (int) ( $options['cursor'] ?? 0 );
+		$page   = array_slice( $items, $cursor, $limit );
+		$next   = $cursor + count( $page );
+		$has_more = $next < count( $items );
+		$response = array(
+			$key        => $page,
+			'has_more' => $has_more,
+		);
+		if ( $has_more ) {
+			$response['next_cursor'] = (string) $next;
+		}
+
+		return $response;
 	}
 
 	private function files_response( $files, $ref, $options ) {

@@ -729,6 +729,13 @@ grep -q 'scratch' "$tmp_root/response.txt"
 [[ "$(json_value branches.0.head_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
 [[ -n "$(json_value branches.0.cursor < "$tmp_root/response.txt")" ]]
 [[ -n "$(json_value branches.0.created_at < "$tmp_root/response.txt")" ]]
+[[ "$(json_path_has_field branches.0 sha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field branches.0 ref < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field branches.0 target_is_ephemeral < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field items < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field next_cursor < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field nextCursor < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field hasMore < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" -H "$auth_header")" == "200" ]]
 if grep -q 'scratch' "$tmp_root/response.txt"; then
@@ -738,6 +745,13 @@ fi
 [[ "$(json_value branches.0.head_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
 [[ -n "$(json_value branches.0.cursor < "$tmp_root/response.txt")" ]]
 [[ -n "$(json_value branches.0.created_at < "$tmp_root/response.txt")" ]]
+[[ "$(json_path_has_field branches.0 sha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field branches.0 ref < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field branches.0 target_is_ephemeral < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field items < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field next_cursor < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field nextCursor < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field hasMore < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/promote-ephemeral-branch" \
 	-X POST \
@@ -1053,6 +1067,10 @@ PHP
 grep -q 'v1' "$tmp_root/response.txt"
 [[ "$(json_value tags.0.cursor < "$tmp_root/response.txt")" =~ ^t_[0-9a-f]{12}$ ]]
 [[ "$(json_value tags.0.sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_has_field items < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field next_cursor < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field nextCursor < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field hasMore < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags/v1" -X DELETE -H "$auth_header")" == "200" ]]
 [[ "$(json_value name < "$tmp_root/response.txt")" == "v1" ]]
