@@ -605,7 +605,7 @@ class HttpApiServer {
 			$body = $this->json_body( $request );
 			$this->authenticate( $request, $repo_id, ( $body['operation'] ?? 'download' ) === 'upload' ? 'git:write' : 'git:read' );
 			$base = preg_replace( '#/objects/batch$#', '', $this->request_base_url( $request ) . $path );
-			$this->lfs_json( $response, 200, $this->store->lfs_batch( $repo_id, $body['operation'] ?? 'download', $body['objects'] ?? array(), $base ) );
+			$this->lfs_json( $response, 200, $this->store->lfs_batch( $repo_id, $body['operation'] ?? 'download', $body['objects'] ?? array(), $base, $body ) );
 			return;
 		}
 		if ( preg_match( '#/objects/([0-9a-f]{64})$#', $path, $matches ) ) {

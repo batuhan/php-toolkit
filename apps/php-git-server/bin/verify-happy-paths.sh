@@ -1795,6 +1795,44 @@ lfs_missing_oid="$(printf 'missing lfs object' | sha256sum | awk '{print $1}')"
 	-u "auth:$key" \
 	-X POST \
 	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d "{\"operation\":\"copy\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "422" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "invalid lfs operation" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d "{\"operation\":\"download\",\"transfers\":[\"custom\"],\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "422" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "unsupported lfs transfer adapter" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{"operation":"download","objects":[{"oid":"not-a-sha","size":1}]}' )" == "422" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "invalid lfs object" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d "{\"operation\":\"download\",\"hash_algo\":\"sha512\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value objects.0.error.code < "$tmp_root/response.txt")" == "409" ]]
+[[ "$(json_value objects.0.error.message < "$tmp_root/response.txt")" == "Hash algorithm must be sha256" ]]
+[[ "$(json_path_has_field objects.0 actions < "$tmp_root/response.txt")" == "false" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
 	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 grep -q "\"oid\":\"$lfs_oid\"" "$tmp_root/response.txt"

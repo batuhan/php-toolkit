@@ -96,4 +96,66 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 
 		$store->put_lfs_object( 'team/project', str_repeat( '0', 64 ), 'not zero hash' );
 	}
+
+	public function test_lfs_batch_rejects_unsupported_transfers() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+
+		$this->expectException( WordPress\PhpGitServer\ApiError::class );
+		$this->expectExceptionMessage( 'unsupported lfs transfer adapter' );
+
+		$store->lfs_batch(
+			'team/project',
+			'download',
+			array(),
+			'https://git.example.test/team/project.git/info/lfs',
+			array( 'transfers' => array( 'custom' ) )
+		);
+	}
+
+	public function test_lfs_batch_reports_hash_algorithm_mismatch_per_object() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+		$oid = hash( 'sha256', 'hello lfs object' );
+
+		$response = $store->lfs_batch(
+			'team/project',
+			'download',
+			array(
+				array(
+					'oid'  => $oid,
+					'size' => 16,
+				),
+			),
+			'https://git.example.test/team/project.git/info/lfs',
+			array( 'hash_algo' => 'sha512' )
+		);
+
+		$this->assertSame( $oid, $response['objects'][0]['oid'] );
+		$this->assertSame( array( 'code' => 409, 'message' => 'Hash algorithm must be sha256' ), $response['objects'][0]['error'] );
+		$this->assertArrayNotHasKey( 'actions', $response['objects'][0] );
+	}
+
+	public function test_lfs_batch_rejects_invalid_objects() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+
+		$this->expectException( WordPress\PhpGitServer\ApiError::class );
+		$this->expectExceptionMessage( 'invalid lfs object' );
+
+		$store->lfs_batch(
+			'team/project',
+			'download',
+			array(
+				array(
+					'oid'  => 'not-a-sha',
+					'size' => 1,
+				),
+			),
+			'https://git.example.test/team/project.git/info/lfs'
+		);
+	}
 }

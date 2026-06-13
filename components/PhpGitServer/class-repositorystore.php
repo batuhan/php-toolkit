@@ -1530,17 +1530,42 @@ class RepositoryStore {
 		return $this->root . '/lfs/' . $this->safe_id( $id ) . '/' . substr( $oid, 0, 2 ) . '/' . substr( $oid, 2 );
 	}
 
-	public function lfs_batch( $id, $operation, $objects, $base_href ) {
+	public function lfs_batch( $id, $operation, $objects, $base_href, $options = array() ) {
+		if ( ! in_array( $operation, array( 'download', 'upload' ), true ) ) {
+			throw new ApiError( 'invalid lfs operation', 422 );
+		}
+		$transfers = $options['transfers'] ?? array( 'basic' );
+		if ( null === $transfers || array() === $transfers ) {
+			$transfers = array( 'basic' );
+		}
+		if ( ! is_array( $transfers ) || ! in_array( 'basic', $transfers, true ) ) {
+			throw new ApiError( 'unsupported lfs transfer adapter', 422 );
+		}
+		if ( ! is_array( $objects ) ) {
+			throw new ApiError( 'lfs objects must be an array', 422 );
+		}
+		$hash_algo = $options['hash_algo'] ?? 'sha256';
 		$result = array();
 		foreach ( $objects as $object ) {
-			$oid  = $object['oid'];
+			if ( ! is_array( $object ) || ! isset( $object['oid'] ) || ! preg_match( '/^[0-9a-f]{64}$/', (string) $object['oid'] ) || ! isset( $object['size'] ) || (int) $object['size'] < 0 ) {
+				throw new ApiError( 'invalid lfs object', 422 );
+			}
+			$oid  = (string) $object['oid'];
 			$path = $this->lfs_path( $id, $oid );
 			$exists = file_exists( $path );
 			$actions = array();
 			$entry = array(
 				'oid'  => $oid,
-				'size' => $object['size'] ?? ( $exists ? filesize( $path ) : 0 ),
+				'size' => (int) $object['size'],
 			);
+			if ( 'sha256' !== $hash_algo ) {
+				$entry['error'] = array(
+					'code'    => 409,
+					'message' => 'Hash algorithm must be sha256',
+				);
+				$result[] = $entry;
+				continue;
+			}
 			if ( 'upload' === $operation && ! $exists ) {
 				$actions['upload'] = array(
 					'href'   => rtrim( $base_href, '/' ) . '/objects/' . rawurlencode( $oid ),
