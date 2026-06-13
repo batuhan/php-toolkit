@@ -725,6 +725,83 @@ RESPONSE
 		$this->assertBinaryEquals( $this->dev_branch_oid, $this->repository->get_branch_tip( 'refs/heads/stale' ) );
 	}
 
+	public function test_handle_push_request_applies_multiple_ref_updates() {
+		$this->repository->set_branch_tip( 'refs/heads/one', $this->main_branch_oid );
+		$this->repository->set_branch_tip( 'refs/heads/two', $this->dev_branch_oid );
+		$commit_one = $this->commit_with_file( 'ONE.md', 'one', $this->main_branch_oid, 'One' );
+		$commit_two = $this->commit_with_file( 'TWO.md', 'two', $this->dev_branch_oid, 'Two' );
+		$request = GitProtocolEncoderPipe::encode_packet_lines(
+			array(
+				"{$this->main_branch_oid} $commit_one refs/heads/one\0report-status side-band-64k atomic\n",
+				"{$this->dev_branch_oid} $commit_two refs/heads/two\n",
+				'0000',
+			)
+		);
+		$response = $this->getMockBuilder( BufferingResponseWriter::class )
+		                 ->onlyMethods( array( 'close_writing' ) )
+		                 ->getMock();
+		$git_encoder = new GitProtocolEncoderPipe( $response );
+
+		$result = $this->server->handle_push_request( $request, $git_encoder );
+		$response_body = $git_encoder->consume_all();
+
+		$this->assertSame( 'refs/heads/one', $result['ref'] ?? null );
+		$this->assertCount( 2, $result['updates'] ?? array() );
+		$this->assertStringContainsString( "ok refs/heads/one\n", $response_body );
+		$this->assertStringContainsString( "ok refs/heads/two\n", $response_body );
+		$this->assertBinaryEquals( $commit_one, $this->repository->get_branch_tip( 'refs/heads/one' ) );
+		$this->assertBinaryEquals( $commit_two, $this->repository->get_branch_tip( 'refs/heads/two' ) );
+	}
+
+	public function test_handle_push_request_rejects_multiple_ref_updates_atomically() {
+		$this->repository->set_branch_tip( 'refs/heads/one', $this->main_branch_oid );
+		$this->repository->set_branch_tip( 'refs/heads/two', $this->dev_branch_oid );
+		$commit_one = $this->commit_with_file( 'ONE.md', 'one', $this->main_branch_oid, 'One' );
+		$commit_two = $this->commit_with_file( 'TWO.md', 'two', $this->dev_branch_oid, 'Two' );
+		$request = GitProtocolEncoderPipe::encode_packet_lines(
+			array(
+				"{$this->main_branch_oid} $commit_one refs/heads/one\0report-status side-band-64k atomic\n",
+				"{$this->main_branch_oid} $commit_two refs/heads/two\n",
+				'0000',
+			)
+		);
+		$response = $this->getMockBuilder( BufferingResponseWriter::class )
+		                 ->onlyMethods( array( 'close_writing' ) )
+		                 ->getMock();
+		$git_encoder = new GitProtocolEncoderPipe( $response );
+
+		$result = $this->server->handle_push_request( $request, $git_encoder );
+		$response_body = $git_encoder->consume_all();
+
+		$this->assertFalse( $result );
+		$this->assertStringContainsString( "error refs/heads/two stale info\n", $response_body );
+		$this->assertBinaryEquals( $this->main_branch_oid, $this->repository->get_branch_tip( 'refs/heads/one' ) );
+		$this->assertBinaryEquals( $this->dev_branch_oid, $this->repository->get_branch_tip( 'refs/heads/two' ) );
+	}
+
+	public function test_handle_push_request_consumes_negotiated_push_options() {
+		$commit_oid = $this->commit_with_file( 'OPTIONS.md', 'options', $this->main_branch_oid, 'Options' );
+		$request = GitProtocolEncoderPipe::encode_packet_lines(
+			array(
+				"0000000000000000000000000000000000000000 $commit_oid refs/heads/options\0report-status side-band-64k push-options\n",
+				'0000',
+				"ci.skip\n",
+				'0000',
+			)
+		);
+		$response = $this->getMockBuilder( BufferingResponseWriter::class )
+		                 ->onlyMethods( array( 'close_writing' ) )
+		                 ->getMock();
+		$git_encoder = new GitProtocolEncoderPipe( $response );
+
+		$result = $this->server->handle_push_request( $request, $git_encoder );
+		$response_body = $git_encoder->consume_all();
+
+		$this->assertSame( 'refs/heads/options', $result['ref'] ?? null );
+		$this->assertStringContainsString( "ok refs/heads/options\n", $response_body );
+		$this->assertBinaryEquals( $commit_oid, $this->repository->get_branch_tip( 'refs/heads/options' ) );
+	}
+
 	public function test_dumb_info_refs_returns_plaintext_refs() {
 		$response = $this->response_writer();
 
@@ -775,6 +852,34 @@ RESPONSE
 			public function close_writing(): void {
 			}
 		};
+	}
+
+	private function commit_with_file( $path, $content, $parent_oid, $message ) {
+		$blob_oid = $this->repository->add_object(
+			'blob',
+			$content
+		);
+		$tree_oid = $this->repository->add_object(
+			'tree',
+			GitProtocolEncoderPipe::encode_tree_bytes(
+				new Tree(
+					array(
+						new TreeEntry(
+							array(
+								'mode' => TreeEntry::FILE_MODE_REGULAR_NON_EXECUTABLE,
+								'name' => $path,
+								'hash' => $blob_oid,
+							)
+						),
+					)
+				)
+			)
+		);
+
+		return $this->repository->add_object(
+			'commit',
+			"tree $tree_oid\nparent $parent_oid\nauthor Test <test@example.com> 1234567890 +0000\ncommitter Test <test@example.com> 1234567890 +0000\n\n$message\n"
+		);
 	}
 
 	public function assertBinaryEquals( $expected, $actual, $message = null ) {

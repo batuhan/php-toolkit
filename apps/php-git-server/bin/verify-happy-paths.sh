@@ -563,6 +563,22 @@ GIT_TERMINAL_PROMPT=0 git clone --depth 1 "${base_url/http:\/\//http:\/\/auth:$k
 grep -q "$latest_commit_sha" "$shallow_clone_repo/.git/shallow"
 grep -q 'second commit' "$shallow_clone_repo/HISTORY.md"
 
+cd "$push_repo"
+git switch -c multi-one main >/dev/null
+printf 'multi one\n' > MULTI_ONE.md
+git add MULTI_ONE.md
+git commit -m 'multi one' >/dev/null
+git switch -c multi-two main >/dev/null
+printf 'multi two\n' > MULTI_TWO.md
+git add MULTI_TWO.md
+git commit -m 'multi two' >/dev/null
+GIT_TERMINAL_PROMPT=0 git push -o ci.skip origin multi-one:refs/heads/multi-one multi-two:refs/heads/multi-two >/dev/null
+GIT_TERMINAL_PROMPT=0 git ls-remote origin refs/heads/multi-one refs/heads/multi-two > "$tmp_root/multi-push-refs.txt"
+grep -q 'refs/heads/multi-one' "$tmp_root/multi-push-refs.txt"
+grep -q 'refs/heads/multi-two' "$tmp_root/multi-push-refs.txt"
+git switch main >/dev/null
+cd "$tmp_root"
+
 [[ "$(status_code "$base_url/$repo_id/info/refs" -D "$git_headers" -u "auth:$key")" == "200" ]]
 grep -qi '^Content-Type: text/plain; charset=utf-8' "$git_headers"
 grep -qi '^Cache-Control: no-cache' "$git_headers"

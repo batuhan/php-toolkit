@@ -587,12 +587,15 @@ class HttpApiServer {
 		}
 		$result = $endpoint->handle_request( $path, $request->body_stream ? $request->body_stream->consume_all() : '', $response );
 		if ( is_array( $result ) && '/git-receive-pack' === $path ) {
-			$this->store->dispatch_push_webhooks( $repo_id, $result['ref'] ?? null, $result['before'] ?? null, $result['after'] ?? null );
-			if ( 'default' === $namespace ) {
-				$this->store->push_upstream( $repo_id, $result['ref'] ?? null );
-			}
-			if ( 'import' === $namespace ) {
-				$this->store->mark_import_archival_queued( $repo_id, $result );
+			$updates = $result['updates'] ?? array( $result );
+			foreach ( $updates as $update ) {
+				$this->store->dispatch_push_webhooks( $repo_id, $update['ref'] ?? null, $update['before'] ?? null, $update['after'] ?? null );
+				if ( 'default' === $namespace ) {
+					$this->store->push_upstream( $repo_id, $update['ref'] ?? null );
+				}
+				if ( 'import' === $namespace ) {
+					$this->store->mark_import_archival_queued( $repo_id, $update );
+				}
 			}
 		}
 	}

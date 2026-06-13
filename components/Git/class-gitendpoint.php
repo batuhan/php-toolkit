@@ -484,103 +484,111 @@ class GitEndpoint {
 			new MemoryPipe( $request_bytes ),
 			array( 'write_to_repository' => $this->repository )
 		);
-		$header          = $this->parse_push_header( $protocol_reader );
-		if ( ! $header || empty( $header['new_oid'] ) ) {
+		$commands        = $this->parse_push_commands( $protocol_reader );
+		if ( empty( $commands ) ) {
 			$git_response->append_error_packet_line( "error header is empty\n" );
 			$git_response->append_error_packet_line( '0000' );
 
 			return false;
 		}
+		if ( in_array( 'push-options', $commands[0]['capabilities'], true ) ) {
+			$this->consume_push_options( $protocol_reader );
+		}
 
-		$old_oid = $header['old_oid'] ?: Commit::NULL_HASH;
-		$new_oid  = $header['new_oid'];
-		$ref_name = $header['ref_name'];
-		$storage_ref_name = $this->storage_ref_name( $ref_name );
-
-		// Validate ref name.
-		if ( ! preg_match( '|^refs/|', $ref_name ) ) {
-			$git_response->append_error_packet_line( "error invalid ref name: $ref_name\n" );
+		$validation_error = $this->validate_push_commands( $commands );
+		if ( $validation_error ) {
+			$git_response->append_error_packet_line( $validation_error );
 			$git_response->append_error_packet_line( '0000' );
-
-			// @TODO: Throw / catch?
 			return false;
 		}
 
-		$expected_old_oid_error = $this->validate_expected_old_oid( $storage_ref_name, $old_oid );
-		if ( $expected_old_oid_error ) {
-			$git_response->append_error_packet_line( "error $ref_name $expected_old_oid_error\n" );
-			$git_response->append_error_packet_line( '0000' );
-
-			return false;
-		}
-
-		// Handle deletion.
-		if ( Commit::is_null_hash( $new_oid ) ) {
-			$policy_error = $this->validate_ref_update( $ref_name, $old_oid, $new_oid );
-			if ( $policy_error ) {
-				$git_response->append_error_packet_line( "error $ref_name $policy_error\n" );
+		if ( $this->push_commands_include_pack( $commands ) ) {
+			try {
+				while ( $protocol_reader->next_token() ) {
+				}
+			} catch ( GitException $e ) {
+				$git_response->append_error_packet_line( "error unpack failed\n" );
 				$git_response->append_error_packet_line( '0000' );
 
 				return false;
 			}
-			if ( $this->repository->delete_branch( $storage_ref_name ) ) {
-				$git_response->append_packet_line( "ok $ref_name\n" );
-				return array(
-					'ref'    => $ref_name,
-					'before' => $old_oid,
-					'after'  => $new_oid,
-				);
-			} else {
-				$git_response->append_error_packet_line( "error $ref_name delete failed\n" );
-				$git_response->append_error_packet_line( '0000' );
-			}
-
-			return false;
-		}
-
-		// Process the incoming pack.
-		try {
-			$had_pack = false;
-			while ( $protocol_reader->next_token() ) {
-				if ( '#pack' === $protocol_reader->get_token_type() ) {
-					$had_pack = true;
-				}
-			}
-		} catch ( GitException $e ) {
-			$git_response->append_error_packet_line( "error unpack failed\n" );
-			$git_response->append_error_packet_line( '0000' );
-
-			return false;
 		}
 
 		$git_response->append_sideband_packet_line( "unpack ok\n" );
 
+		$updates = array();
 		try {
-			$this->repository->read_object( $new_oid );
-			$policy_error = $this->validate_ref_update( $ref_name, $old_oid, $new_oid );
-			if ( $policy_error ) {
-				$git_response->append_error_packet_line( "error $ref_name $policy_error\n" );
-				$git_response->append_error_packet_line( '0000' );
+			foreach ( $commands as $command ) {
+				$old_oid = $command['old_oid'];
+				$new_oid = $command['new_oid'];
+				$ref_name = $command['ref_name'];
+				$storage_ref_name = $this->storage_ref_name( $ref_name );
+				if ( Commit::is_null_hash( $new_oid ) ) {
+					if ( ! $this->repository->delete_branch( $storage_ref_name ) ) {
+						$git_response->append_error_packet_line( "error $ref_name delete failed\n" );
+						$git_response->append_error_packet_line( '0000' );
 
-				return false;
+						return false;
+					}
+				} else {
+					$this->repository->read_object( $new_oid );
+					$this->repository->set_branch_tip( $storage_ref_name, $new_oid );
+				}
+				$updates[] = array(
+					'ref'    => $ref_name,
+					'before' => $old_oid,
+					'after'  => $new_oid,
+				);
+				$git_response->append_sideband_packet_line( "ok $ref_name\n" );
 			}
-			$this->repository->set_branch_tip( $storage_ref_name, $new_oid );
 		} catch ( GitException $e ) {
-			$git_response->append_error_packet_line( "error processing pack: $new_oid\n" );
+			$git_response->append_error_packet_line( "error processing pack\n" );
 			$git_response->append_error_packet_line( '0000' );
 
 			return false;
 		}
 
-		$git_response->append_sideband_packet_line( "ok $ref_name\n" );
 		$git_response->append_sideband_packet_line( '0000' );
 		$git_response->append_packet_line( '0000' );
 
-		return array(
-			'ref'    => $ref_name,
-			'before' => $old_oid,
-			'after'  => $new_oid,
+		return array_merge(
+			$updates[0],
+			array(
+				'updates' => $updates,
+			)
 		);
+	}
+
+	private function validate_push_commands( $commands ) {
+		foreach ( $commands as $command ) {
+			$old_oid = $command['old_oid'];
+			$new_oid = $command['new_oid'];
+			$ref_name = $command['ref_name'];
+			$storage_ref_name = $this->storage_ref_name( $ref_name );
+			if ( ! preg_match( '|^refs/|', $ref_name ) ) {
+				return "error invalid ref name: $ref_name\n";
+			}
+			$expected_old_oid_error = $this->validate_expected_old_oid( $storage_ref_name, $old_oid );
+			if ( $expected_old_oid_error ) {
+				return "error $ref_name $expected_old_oid_error\n";
+			}
+			$policy_error = $this->validate_ref_update( $ref_name, $old_oid, $new_oid );
+			if ( $policy_error ) {
+				return "error $ref_name $policy_error\n";
+			}
+		}
+
+		return null;
+	}
+
+	private function push_commands_include_pack( $commands ) {
+		foreach ( $commands as $command ) {
+			if ( ! Commit::is_null_hash( $command['new_oid'] ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private function validate_expected_old_oid( $storage_ref_name, $old_oid ) {
@@ -650,21 +658,36 @@ class GitEndpoint {
 	 *
 	 * @return array|false Parsed request data or false on error
 	 */
-	private function parse_push_header( GitProtocolDecoder $protocol_reader ) {
+	private function parse_push_commands( GitProtocolDecoder $protocol_reader ) {
+		$commands = array();
 		while ( $protocol_reader->next_token() ) {
-			switch ( $protocol_reader->get_token_type() ) {
+			$token_type = $protocol_reader->get_token_type();
+			switch ( $token_type ) {
+				case '#flush':
+					return $commands;
 				case '#packet-footer':
 					$line = $protocol_reader->get_packet_body();
-					if ( ! preg_match( '/^(?:([0-9a-f]{40}) )?([0-9a-f]{40}) (.+?)\0(.*?)$/', $line, $matches ) ) {
+					if ( ! preg_match( '/^([0-9a-f]{40}) ([0-9a-f]{40}) (.+?)(?:\0(.*?))?$/', $line, $matches ) ) {
 						throw new GitException( 'Invalid push request' );
 					}
 
-					return array(
+					$commands[] = array(
 						'old_oid'      => $matches[1],
 						'new_oid'      => $matches[2],
 						'ref_name'     => $matches[3],
-						'capabilities' => explode( ' ', trim( $matches[4] ) ),
+						'capabilities' => array_values( array_filter( explode( ' ', trim( $matches[4] ?? '' ) ) ) ),
 					);
+					break;
+			}
+		}
+
+		return $commands;
+	}
+
+	private function consume_push_options( GitProtocolDecoder $protocol_reader ) {
+		while ( $protocol_reader->next_token() ) {
+			if ( '#flush' === $protocol_reader->get_token_type() ) {
+				return;
 			}
 		}
 	}
