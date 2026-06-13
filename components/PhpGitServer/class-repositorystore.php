@@ -293,6 +293,7 @@ class RepositoryStore {
 		}
 
 		$contents = array();
+		$pack_bytes = 0;
 		foreach ( $lines as $line ) {
 			if ( ! isset( $line['blob_chunk'] ) ) {
 				continue;
@@ -302,7 +303,9 @@ class RepositoryStore {
 			if ( ! $id_key ) {
 				continue;
 			}
-			$contents[ $id_key ] = ( $contents[ $id_key ] ?? '' ) . base64_decode( $chunk['data'] ?? '' );
+			$decoded = base64_decode( $chunk['data'] ?? '' );
+			$pack_bytes += strlen( $decoded );
+			$contents[ $id_key ] = ( $contents[ $id_key ] ?? '' ) . $decoded;
 		}
 
 		$files = array();
@@ -322,19 +325,25 @@ class RepositoryStore {
 			);
 		}
 
-		return $this->create_commit_from_files(
+		$target_branch    = $metadata['target_branch'] ?? $metadata['targetBranch'] ?? $this->read_metadata( $id )['default_branch'];
+		$target_ephemeral = $this->bool_option( $metadata, 'target_is_ephemeral' ) || $this->bool_option( $metadata, 'targetIsEphemeral' ) || $this->bool_option( $metadata, 'ephemeral' );
+		$repo             = $this->get_repo( $id );
+		$old_sha          = $this->branch_tip_or_null( $repo, $this->branch_ref( $target_branch, $target_ephemeral ) );
+		$result           = $this->create_commit_from_files(
 			$id,
 			array(
-				'targetBranch'  => $metadata['target_branch'] ?? $metadata['targetBranch'] ?? null,
+				'targetBranch'  => $target_branch,
 				'commitMessage' => $metadata['commit_message'] ?? $metadata['commitMessage'] ?? 'Changes',
 				'author'        => $metadata['author'] ?? array(),
 				'committer'     => $metadata['committer'] ?? $metadata['author'] ?? array(),
 				'files'         => $files,
-				'target_is_ephemeral' => $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false,
+				'target_is_ephemeral' => $target_ephemeral,
 				'base_is_ephemeral'   => $metadata['base_is_ephemeral'] ?? $metadata['baseIsEphemeral'] ?? $metadata['ephemeral_base'] ?? $metadata['ephemeralBase'] ?? false,
 				'baseBranch'          => $metadata['base_branch'] ?? $metadata['baseBranch'] ?? null,
 			)
 		);
+
+		return $this->structured_commit_write_response( $repo, $target_branch, $old_sha, $result['commit_sha'], $pack_bytes, count( $contents ) );
 	}
 
 	public function create_commit_from_diff( $id, $body ) {
@@ -356,8 +365,11 @@ class RepositoryStore {
 		$target_branch = $metadata['target_branch'] ?? $metadata['targetBranch'] ?? $this->read_metadata( $id )['default_branch'];
 		$base_ref      = $metadata['base_branch'] ?? $metadata['baseBranch'] ?? $target_branch;
 		$changes       = $this->apply_unified_diff_to_tree( $id, $base_ref, $diff, array( 'ephemeral' => $this->bool_option( $metadata, 'base_is_ephemeral' ) || $this->bool_option( $metadata, 'baseIsEphemeral' ) || $this->bool_option( $metadata, 'ephemeral_base' ) || $this->bool_option( $metadata, 'ephemeralBase' ) ) );
+		$target_ephemeral = $this->bool_option( $metadata, 'target_is_ephemeral' ) || $this->bool_option( $metadata, 'targetIsEphemeral' ) || $this->bool_option( $metadata, 'ephemeral' );
+		$repo             = $this->get_repo( $id );
+		$old_sha          = $this->branch_tip_or_null( $repo, $this->branch_ref( $target_branch, $target_ephemeral ) );
 
-		return $this->create_commit_from_files(
+		$result = $this->create_commit_from_files(
 			$id,
 			array(
 				'targetBranch'  => $target_branch,
@@ -366,10 +378,12 @@ class RepositoryStore {
 				'committer'     => $metadata['committer'] ?? $metadata['author'] ?? array(),
 				'files'         => $changes['files'],
 				'deletes'       => $changes['deletes'],
-				'target_is_ephemeral' => $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false,
+				'target_is_ephemeral' => $target_ephemeral,
 				'base_is_ephemeral'   => $metadata['base_is_ephemeral'] ?? $metadata['baseIsEphemeral'] ?? $metadata['ephemeral_base'] ?? $metadata['ephemeralBase'] ?? false,
 			)
 		);
+
+		return $this->structured_commit_write_response( $repo, $target_branch, $old_sha, $result['commit_sha'], strlen( $diff ), count( $changes['files'] ) );
 	}
 
 	public function list_commits( $id, $options = array() ) {
@@ -961,7 +975,7 @@ class RepositoryStore {
 		$target_ref = $this->branch_ref( $branch, $target_ephemeral );
 		$target_sha = $this->resolve_ref( $repo, $sha, array( 'ephemeral' => $this->bool_option( $options, 'source_is_ephemeral' ) || $this->bool_option( $options, 'sourceIsEphemeral' ) ) );
 		$target = $repo->read_object( $target_sha )->as_commit();
-		$current = $this->resolve_ref( $repo, $branch, array( 'ephemeral' => $target_ephemeral ) );
+		$current = $this->branch_tip_or_null( $repo, $target_ref );
 		$commit = new Commit(
 			array(
 				'tree'      => $target->tree,
@@ -974,12 +988,7 @@ class RepositoryStore {
 		$new_sha = $repo->add_object( 'commit', $commit->get_commit_string() );
 		$repo->set_branch_tip( $target_ref, $new_sha );
 
-		return array(
-			'commitSha'    => $new_sha,
-			'restoredSha'  => $target_sha,
-			'targetBranch' => $branch,
-			'target_is_ephemeral' => $target_ephemeral,
-		);
+		return $this->structured_commit_write_response( $repo, $branch, $current, $new_sha, 0, null );
 	}
 
 	public function reset_commits( $id, $sha, $branch = null, $options = array() ) {
@@ -990,12 +999,44 @@ class RepositoryStore {
 		$branch = $branch ?: $this->read_metadata( $id )['default_branch'];
 		$target_ephemeral = $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' ) || $this->bool_option( $options, 'ephemeral' );
 		$sha    = $this->resolve_ref( $repo, $sha, array( 'ephemeral' => $this->bool_option( $options, 'source_is_ephemeral' ) || $this->bool_option( $options, 'sourceIsEphemeral' ) ) );
-		$repo->set_branch_tip( $this->branch_ref( $branch, $target_ephemeral ), $sha );
+		$target_ref = $this->branch_ref( $branch, $target_ephemeral );
+		$old_sha    = $this->branch_tip_or_null( $repo, $target_ref );
+		$repo->set_branch_tip( $target_ref, $sha );
+
+		return $this->structured_commit_write_response( $repo, $branch, $old_sha, $sha, 0, null );
+	}
+
+	private function branch_tip_or_null( GitRepository $repo, $ref ) {
+		try {
+			return $repo->get_branch_tip( $ref );
+		} catch ( GitException $e ) {
+			unset( $e );
+
+			return Commit::NULL_HASH;
+		}
+	}
+
+	private function structured_commit_write_response( GitRepository $repo, $branch, $old_sha, $new_sha, $pack_bytes, $blob_count = null ) {
+		$commit = $repo->read_object( $new_sha )->as_commit();
+		$commit_data = array(
+			'commit_sha'    => $new_sha,
+			'tree_sha'      => $commit->tree,
+			'target_branch' => $branch,
+			'pack_bytes'    => max( 0, (int) $pack_bytes ),
+		);
+		if ( null !== $blob_count ) {
+			$commit_data['blob_count'] = max( 0, (int) $blob_count );
+		}
 
 		return array(
-			'commitSha'    => $sha,
-			'targetBranch' => $branch,
-			'target_is_ephemeral' => $target_ephemeral,
+			'commit' => $commit_data,
+			'result' => array(
+				'branch'  => $branch,
+				'old_sha' => $old_sha,
+				'new_sha' => $new_sha,
+				'success' => true,
+				'status'  => 'ok',
+			),
 		);
 	}
 

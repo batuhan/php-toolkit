@@ -891,8 +891,19 @@ pack_body="$(printf '%s\n%s\n' \
 	-H "$auth_header" \
 	-H 'Content-Type: application/x-ndjson' \
 	--data-binary "$pack_body")" == "201" ]]
-pack_commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+pack_commit_sha="$(json_value commit.commit_sha < "$tmp_root/response.txt")"
 [[ "$pack_commit_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_value commit.target_branch < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(json_value commit.blob_count < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(json_value commit.pack_bytes < "$tmp_root/response.txt")" == "10" ]]
+[[ "$(json_value commit.tree_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_value result.branch < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(json_value result.old_sha < "$tmp_root/response.txt")" == "$merge_commit_sha" ]]
+[[ "$(json_value result.new_sha < "$tmp_root/response.txt")" == "$pack_commit_sha" ]]
+[[ "$(json_value result.success < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(json_value result.status < "$tmp_root/response.txt")" == "ok" ]]
+[[ "$(json_has_field commitSha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field targetBranch < "$tmp_root/response.txt")" == "false" ]]
 curl -sS -H "$auth_header" "$base_url/api/repos/$api_repo_id/file?path=docs/packed.txt" -o "$tmp_root/packed.txt"
 grep -q 'packed api' "$tmp_root/packed.txt"
 
@@ -937,8 +948,19 @@ diff_body="$(printf '%s\n%s\n' \
 	-H "$auth_header" \
 	-H 'Content-Type: application/x-ndjson' \
 	--data-binary "$diff_body")" == "201" ]]
-diff_commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+diff_commit_sha="$(json_value commit.commit_sha < "$tmp_root/response.txt")"
 [[ "$diff_commit_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_value commit.target_branch < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(json_value commit.blob_count < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(json_value commit.pack_bytes < "$tmp_root/response.txt")" == "${#diff_payload}" ]]
+[[ "$(json_value commit.tree_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_value result.branch < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(json_value result.old_sha < "$tmp_root/response.txt")" == "$multi_path_diff_sha" ]]
+[[ "$(json_value result.new_sha < "$tmp_root/response.txt")" == "$diff_commit_sha" ]]
+[[ "$(json_value result.success < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(json_value result.status < "$tmp_root/response.txt")" == "ok" ]]
+[[ "$(json_has_field commitSha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field targetBranch < "$tmp_root/response.txt")" == "false" ]]
 curl -sS -H "$auth_header" "$base_url/api/repos/$api_repo_id/file?path=docs/diffed.txt" -o "$tmp_root/diffed.txt"
 grep -q 'hello diff' "$tmp_root/diffed.txt"
 
@@ -1106,8 +1128,11 @@ $diff_result = $repo->create_commit_from_diff(
 		'diff'          => $diff,
 	)
 );
-$assert( preg_match( '/^[0-9a-f]{40}$/', $diff_result['commitSha'] ?? '' ) === 1, 'SDK diff commit did not return a SHA' );
-$commit_diff = $repo->get_commit_diff( $diff_result['commitSha'] );
+$sdk_diff_sha = $diff_result['commit']['commit_sha'] ?? '';
+$assert( preg_match( '/^[0-9a-f]{40}$/', $sdk_diff_sha ) === 1, 'SDK diff commit did not return a SHA' );
+$assert( ( $diff_result['result']['new_sha'] ?? '' ) === $sdk_diff_sha, 'SDK diff commit returned the wrong branch update SHA' );
+$assert( ! isset( $diff_result['commitSha'] ), 'SDK diff commit returned deprecated flat SHA field' );
+$commit_diff = $repo->get_commit_diff( $sdk_diff_sha );
 $assert(
 	(bool) array_filter(
 		$commit_diff['files'] ?? array(),
@@ -1131,7 +1156,6 @@ $restored = $repo->restore_commit(
 		'author'        => array( 'name' => 'Codex', 'email' => 'codex@example.test' ),
 	)
 );
-$assert( preg_match( '/^[0-9a-f]{40}$/', $restored['commitSha'] ?? '' ) === 1, 'SDK restore commit did not return a SHA' );
 $restored_files = $repo->list_files( array( 'ref' => 'sdk-restore', 'path' => 'docs' ) );
 $assert(
 	! (bool) array_filter(
@@ -1140,8 +1164,14 @@ $assert(
 	),
 	'SDK restore did not roll the restore branch back to the older tree'
 );
-$reset = $repo->reset_commits( $diff_result['commitSha'], 'sdk-restore' );
-$assert( ( $reset['commitSha'] ?? '' ) === $diff_result['commitSha'], 'SDK reset returned the wrong commit SHA' );
+$assert( preg_match( '/^[0-9a-f]{40}$/', $restored['commit']['commit_sha'] ?? '' ) === 1, 'SDK restore commit did not return a SHA' );
+$assert( ( $restored['result']['branch'] ?? '' ) === 'sdk-restore', 'SDK restore commit returned wrong branch' );
+$assert( ( $restored['result']['new_sha'] ?? '' ) === ( $restored['commit']['commit_sha'] ?? '' ), 'SDK restore result did not point at restore commit' );
+$assert( ! isset( $restored['commitSha'] ), 'SDK restore returned deprecated flat SHA field' );
+$reset = $repo->reset_commits( $sdk_diff_sha, 'sdk-restore' );
+$assert( ( $reset['commit']['commit_sha'] ?? '' ) === $sdk_diff_sha, 'SDK reset returned the wrong commit SHA' );
+$assert( ( $reset['result']['new_sha'] ?? '' ) === $sdk_diff_sha, 'SDK reset returned the wrong branch update SHA' );
+$assert( ! isset( $reset['commitSha'] ), 'SDK reset returned deprecated flat SHA field' );
 $assert( ( $repo->get_file( 'docs/sdk-diff.txt', array( 'ref' => 'sdk-restore' ) )['content'] ?? '' ) === 'hello sdk diff', 'SDK reset branch did not expose the reset tree' );
 
 $ephemeral = $repo->create_commit_from_files(
