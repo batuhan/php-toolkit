@@ -9,7 +9,7 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$store = new RepositoryStore( $root );
 
 		$repo = $store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
-		$this->assertSame( 'team/project', $repo['id'] );
+		$this->assertSame( 'team/project', $repo['repo_id'] );
 
 		$result = $store->create_commit_from_files(
 			'team/project',

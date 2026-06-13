@@ -59,6 +59,29 @@ json_value() {
 	'
 }
 
+repo_metadata_value() {
+	local repo="$1"
+	local field="$2"
+	dc exec -T -e PHP_GIT_SERVER_REPO="$repo" -e JSON_FIELD="$field" app php -r '
+		$safe = str_replace(array("/", "\\", ".."), array("__", "__", "_"), trim(getenv("PHP_GIT_SERVER_REPO")));
+		$value = json_decode(file_get_contents("/data/repositories/repos/" . $safe . "/metadata.json"), true, 512, JSON_THROW_ON_ERROR);
+		foreach (explode(".", getenv("JSON_FIELD")) as $part) {
+			if ($part === "") {
+				continue;
+			}
+			$key = ctype_digit($part) ? (int) $part : $part;
+			$value = $value[$key];
+		}
+		if (is_bool($value)) {
+			echo $value ? "true" : "false";
+		} elseif (is_array($value)) {
+			echo json_encode($value, JSON_UNESCAPED_SLASHES);
+		} else {
+			echo $value;
+		}
+	'
+}
+
 json_entry_value() {
 	local collection="$1"
 	local path="$2"
@@ -105,6 +128,23 @@ json_has_field() {
 	dc exec -T -e JSON_FIELD="$field" app php -r '
 		$value = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
 		echo array_key_exists(getenv("JSON_FIELD"), $value) ? "true" : "false";
+	'
+}
+
+json_path_has_field() {
+	local path="$1"
+	local field="$2"
+	dc exec -T -e JSON_PATH="$path" -e JSON_FIELD="$field" app php -r '
+		$value = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+		foreach (explode(".", getenv("JSON_PATH")) as $segment) {
+			if (is_array($value) && array_key_exists($segment, $value)) {
+				$value = $value[$segment];
+				continue;
+			}
+			echo "false";
+			exit(0);
+		}
+		echo is_array($value) && array_key_exists(getenv("JSON_FIELD"), $value) ? "true" : "false";
 	'
 }
 
@@ -205,7 +245,9 @@ jwt_create_token="$(
 [[ "$(json_value http_url < "$tmp_root/response.txt")" == "$base_url/$jwt_create_repo_id" ]]
 [[ "$(json_value message < "$tmp_root/response.txt")" == "repository created" ]]
 [[ "$(status_code "$base_url/api/repos/$jwt_create_repo_id" -H "Authorization: Bearer $jwt_create_token")" == "200" ]]
-[[ "$(json_value defaultBranch < "$tmp_root/response.txt")" == "trunk" ]]
+[[ "$(json_value default_branch < "$tmp_root/response.txt")" == "trunk" ]]
+[[ "$(json_has_field id < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field defaultBranch < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(status_code "$base_url/api/repos/$jwt_create_repo_id" -X DELETE -H "Authorization: Bearer $jwt_create_token")" == "200" ]]
 [[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$jwt_create_repo_id" ]]
 [[ "$(json_value message < "$tmp_root/response.txt")" == "Repository $jwt_create_repo_id deletion initiated. Physical storage cleanup will complete asynchronously." ]]
@@ -304,18 +346,33 @@ grep -q "\"import_remote_url\"" "$tmp_root/response.txt"
 
 auth_header="Authorization: Bearer $jwt"
 [[ "$(status_code "$base_url/api/repos?q=$api_repo_id" -H "$auth_header")" == "200" ]]
-[[ "$(json_value repos.0.id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 [[ "$(json_value repos.0.repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 [[ "$(json_value repos.0.url < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 [[ "$(json_value repos.0.default_branch < "$tmp_root/response.txt")" == "main" ]]
 [[ -n "$(json_value repos.0.created_at < "$tmp_root/response.txt")" ]]
+[[ "$(json_path_has_field repos.0 id < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field repos.0 defaultBranch < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field repos.0 baseRepo < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field items < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field next_cursor < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field nextCursor < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field hasMore < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
-[[ "$(json_value id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 [[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 [[ "$(json_value url < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 [[ "$(json_value default_branch < "$tmp_root/response.txt")" == "main" ]]
 [[ -n "$(json_value created_at < "$tmp_root/response.txt")" ]]
+[[ "$(json_has_field id < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field defaultBranch < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field baseRepo < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field webhooks < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field webhookDeliveries < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field webhookRetries < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field importArchival < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field upstreamPush < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field createdAt < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field updatedAt < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" \
 	-X PATCH \
 	-H "$auth_header" \
@@ -354,7 +411,8 @@ inherit_auth_header="Authorization: Bearer $inherit_jwt"
 	-d "{\"repo\":\"$inherit_fork_repo_id\",\"scopes\":[\"git:read\"],\"ttl\":3600}")" == "200" ]]
 inherit_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
 [[ "$(status_code "$base_url/api/repos/$inherit_fork_repo_id" -H "Authorization: Bearer $inherit_fork_jwt")" == "200" ]]
-[[ "$(json_value defaultBranch < "$tmp_root/response.txt")" == "develop" ]]
+[[ "$(json_value default_branch < "$tmp_root/response.txt")" == "develop" ]]
+[[ "$(json_has_field defaultBranch < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(status_code "$base_url/api/repos/$inherit_fork_repo_id/files?path=docs/inherited.txt" -H "Authorization: Bearer $inherit_fork_jwt")" == "200" ]]
 grep -q 'hello inherited develop' "$tmp_root/response.txt"
 
@@ -425,7 +483,7 @@ mirror_auth_header="Authorization: Bearer $mirror_jwt"
 [[ "$(status_code "$base_url/api/repos/$upstream_repo_id/files?path=docs/mirrored.txt" -H "Authorization: Bearer $upstream_jwt")" == "200" ]]
 grep -q 'hello upstream mirror' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$mirror_repo_id" -H "$mirror_auth_header")" == "200" ]]
-[[ "$(json_value upstreamPush.status < "$tmp_root/response.txt")" == "pushed" ]]
+[[ "$(json_has_field upstreamPush < "$tmp_root/response.txt")" == "false" ]]
 mirror_client="$tmp_root/mirror-client"
 GIT_TERMINAL_PROMPT=0 git clone "${base_url/http:\/\//http:\/\/t:$mirror_jwt@}/$mirror_repo_id.git" "$mirror_client" >/dev/null
 cd "$mirror_client"
@@ -446,7 +504,7 @@ for _ in $(seq 1 10); do
 done
 [[ "$git_forwarded" == "1" ]]
 [[ "$(status_code "$base_url/api/repos/$mirror_repo_id" -H "$mirror_auth_header")" == "200" ]]
-[[ "$(json_value upstreamPush.status < "$tmp_root/response.txt")" == "pushed" ]]
+[[ "$(json_has_field upstreamPush < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(status_code "$base_url/api/repos/$mirror_repo_id/base" -X DELETE -H "$mirror_auth_header")" == "200" ]]
 [[ "$(json_value message < "$tmp_root/response.txt")" == "repository detached" ]]
 
@@ -468,43 +526,48 @@ retry_auth_header="Authorization: Bearer $retry_jwt"
 	-H 'Content-Type: application/json' \
 	-d '{"commitMessage":"retry one","files":[{"path":"retry.txt","content":"one"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 [[ "$(status_code "$base_url/api/repos/$retry_repo_id" -H "$retry_auth_header")" == "200" ]]
-[[ "$(json_value webhookDeliveries.0.ok < "$tmp_root/response.txt")" == "false" ]]
-[[ "$(json_value webhookDeliveries.0.attempt < "$tmp_root/response.txt")" == "1" ]]
-[[ "$(json_value webhookRetries.0.webhookId < "$tmp_root/response.txt")" == "retry-me" ]]
-[[ "$(json_value webhookRetries.0.attempt < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(json_has_field webhooks < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field webhookDeliveries < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field webhookRetries < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(repo_metadata_value "$retry_repo_id" webhook_deliveries.0.ok)" == "false" ]]
+[[ "$(repo_metadata_value "$retry_repo_id" webhook_deliveries.0.attempt)" == "1" ]]
+[[ "$(repo_metadata_value "$retry_repo_id" webhook_retries.0.webhookId)" == "retry-me" ]]
+[[ "$(repo_metadata_value "$retry_repo_id" webhook_retries.0.attempt)" == "1" ]]
 [[ "$(status_code "$base_url/api/repos/$retry_repo_id/commits" \
 	-X POST \
 	-H "$retry_auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"commitMessage":"retry two","files":[{"path":"retry.txt","content":"two"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 [[ "$(status_code "$base_url/api/repos/$retry_repo_id" -H "$retry_auth_header")" == "200" ]]
-[[ "$(json_value webhookDeliveries.0.attempt < "$tmp_root/response.txt")" == "1" ]]
-[[ "$(json_value webhookDeliveries.1.attempt < "$tmp_root/response.txt")" == "2" ]]
-[[ "$(json_value webhookDeliveries.1.webhookId < "$tmp_root/response.txt")" == "retry-me" ]]
-[[ "$(json_value webhookRetries.0.webhookId < "$tmp_root/response.txt")" == "retry-me" ]]
-[[ "$(json_value webhookRetries.0.attempt < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(repo_metadata_value "$retry_repo_id" webhook_deliveries.0.attempt)" == "1" ]]
+[[ "$(repo_metadata_value "$retry_repo_id" webhook_deliveries.1.attempt)" == "2" ]]
+[[ "$(repo_metadata_value "$retry_repo_id" webhook_deliveries.1.webhookId)" == "retry-me" ]]
+[[ "$(repo_metadata_value "$retry_repo_id" webhook_retries.0.webhookId)" == "retry-me" ]]
+[[ "$(repo_metadata_value "$retry_repo_id" webhook_retries.0.attempt)" == "1" ]]
 if grep -q 'retry-secret' "$tmp_root/response.txt"; then
 	echo "repo metadata exposed retry webhook secret" >&2
 	exit 1
 fi
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
-[[ "$(json_value webhooks.0.id < "$tmp_root/response.txt")" == "health" ]]
+[[ "$(json_has_field webhooks < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(repo_metadata_value "$api_repo_id" webhooks.0.id)" == "health" ]]
 if grep -q 'happy-path-webhook-secret' "$tmp_root/response.txt"; then
 	echo "repo metadata exposed webhook secret" >&2
 	exit 1
 fi
-[[ "$(json_value webhookDeliveries.0.event < "$tmp_root/response.txt")" == "push" ]]
-[[ "$(json_value webhookDeliveries.0.statusCode < "$tmp_root/response.txt")" == "200" ]]
-[[ "$(json_value webhookDeliveries.0.ok < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(repo_metadata_value "$api_repo_id" webhook_deliveries.0.event)" == "push" ]]
+[[ "$(repo_metadata_value "$api_repo_id" webhook_deliveries.0.statusCode)" == "200" ]]
+[[ "$(repo_metadata_value "$api_repo_id" webhook_deliveries.0.ok)" == "true" ]]
 
 cd "$push_repo"
 git remote add import "${base_url/http:\/\//http:\/\/auth:$key@}/$api_repo_id+import.git"
 GIT_TERMINAL_PROMPT=0 git push import HEAD:refs/heads/imported-cli >/dev/null
 cd "$tmp_root"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
-[[ "$(json_value importArchival.status < "$tmp_root/response.txt")" == "queued" ]]
-[[ "$(json_value importArchival.ref < "$tmp_root/response.txt")" == "refs/heads/imported-cli" ]]
+[[ "$(json_has_field importArchival < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(repo_metadata_value "$api_repo_id" import_archival.status)" == "queued" ]]
+[[ "$(repo_metadata_value "$api_repo_id" import_archival.ref)" == "refs/heads/imported-cli" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
 	-X POST \
@@ -775,10 +838,11 @@ grep -q 'hello diff' "$tmp_root/diffed.txt"
 [[ "$(json_value message < "$tmp_root/response.txt")" == "Repository sync initiated successfully" ]]
 
 [[ "$(status_code "$base_url/api/repos/$fork_repo_id" -H "$fork_auth_header")" == "200" ]]
-[[ "$(json_value webhookDeliveries.0.event < "$tmp_root/response.txt")" == "repo.sync.succeeded" ]]
-[[ "$(json_value webhookDeliveries.0.statusCode < "$tmp_root/response.txt")" == "200" ]]
-[[ "$(json_value webhookDeliveries.1.event < "$tmp_root/response.txt")" == "repo.sync.started" ]]
-[[ "$(json_value webhookDeliveries.1.statusCode < "$tmp_root/response.txt")" == "200" ]]
+[[ "$(json_has_field webhookDeliveries < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(repo_metadata_value "$fork_repo_id" webhook_deliveries.0.event)" == "repo.sync.succeeded" ]]
+[[ "$(repo_metadata_value "$fork_repo_id" webhook_deliveries.0.statusCode)" == "200" ]]
+[[ "$(repo_metadata_value "$fork_repo_id" webhook_deliveries.1.event)" == "repo.sync.started" ]]
+[[ "$(repo_metadata_value "$fork_repo_id" webhook_deliveries.1.statusCode)" == "200" ]]
 
 [[ "$(status_code "$base_url/api/repos/$fork_repo_id/files?path=docs/diffed.txt" -H "$fork_auth_header")" == "200" ]]
 grep -q 'hello diff' "$tmp_root/response.txt"

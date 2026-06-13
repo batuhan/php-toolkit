@@ -86,7 +86,7 @@ final class RepoService {
 	}
 
 	private function withRemote(array $record): array {
-		return $record + $this->remoteFor($record['id']);
+		return $record + $this->remoteFor((string) ($record['id'] ?? $record['repo_id']));
 	}
 
 	private function remember(string $id, string $defaultBranch): void {

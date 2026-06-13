@@ -228,7 +228,7 @@ final class App {
 			trim((string) ($_POST['repo_id'] ?? '')),
 			trim((string) ($_POST['default_branch'] ?? 'main'))
 		);
-		$this->flash('Created repo <code>' . $this->e($created['id']) . '</code>. Remote: <code>' . $this->e($created['authenticated_remote_url']) . '</code>');
+		$this->flash('Created repo <code>' . $this->e((string) ($created['id'] ?? $created['repo_id'])) . '</code>. Remote: <code>' . $this->e($created['authenticated_remote_url']) . '</code>');
 		$this->redirect('/admin');
 	}
 

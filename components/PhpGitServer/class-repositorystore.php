@@ -65,25 +65,18 @@ class RepositoryStore {
 
 	public function repo_record( $id ) {
 		$metadata = $this->read_metadata( $id );
-
-		return array(
-			'id'            => $metadata['id'],
-			'repo_id'       => $metadata['id'],
-			'url'           => $metadata['id'],
-			'defaultBranch' => $metadata['default_branch'],
+		$record   = array(
+			'repo_id'        => $metadata['id'],
+			'url'            => $metadata['id'],
 			'default_branch' => $metadata['default_branch'],
-			'baseRepo'      => $this->public_base_repo( $metadata['base_repo'] ?? null ),
-			'base_repo'     => $this->public_base_repo( $metadata['base_repo'] ?? null ),
-			'webhooks'      => $this->public_webhooks( $metadata['webhooks'] ?? array() ),
-			'webhookDeliveries' => $metadata['webhook_deliveries'] ?? array(),
-			'webhookRetries' => $this->public_webhook_retries( $metadata['webhook_retries'] ?? array() ),
-			'importArchival' => $metadata['import_archival'] ?? null,
-			'upstreamPush'   => $metadata['upstream_push'] ?? null,
-			'createdAt'      => $metadata['created_at'] ?? null,
-			'created_at'     => $metadata['created_at'] ?? null,
-			'updatedAt'      => $metadata['updated_at'] ?? null,
-			'updated_at'     => $metadata['updated_at'] ?? null,
+			'created_at'     => $metadata['created_at'] ?? '',
 		);
+		$base_repo = $this->public_base_repo( $metadata['base_repo'] ?? null );
+		if ( is_array( $base_repo ) && ! empty( $base_repo ) ) {
+			$record['base_repo'] = $base_repo;
+		}
+
+		return $record;
 	}
 
 	public function update_repo( $id, $updates ) {
@@ -106,7 +99,11 @@ class RepositoryStore {
 		$metadata['updated_at'] = gmdate( 'c' );
 		$this->write_metadata( $id, $metadata );
 
-		return $this->repo_record( $id );
+		return array(
+			'id'             => $metadata['id'],
+			'url'            => $metadata['id'],
+			'default_branch' => $metadata['default_branch'],
+		);
 	}
 
 	public function unset_base_repo( $id ) {
@@ -160,14 +157,16 @@ class RepositoryStore {
 		);
 		$next = $cursor + count( $repos );
 
-		return array(
+		$has_more = $next < count( $ids );
+		$result = array(
 			'repos'       => $repos,
-			'items'       => $repos,
-			'next_cursor' => $next < count( $ids ) ? (string) $next : null,
-			'nextCursor'  => $next < count( $ids ) ? (string) $next : null,
-			'has_more'    => $next < count( $ids ),
-			'hasMore'     => $next < count( $ids ),
+			'has_more'    => $has_more,
 		);
+		if ( $has_more ) {
+			$result['next_cursor'] = (string) $next;
+		}
+
+		return $result;
 	}
 
 	public function list_branches( $id, $options = array() ) {
@@ -1540,15 +1539,17 @@ class RepositoryStore {
 
 	private function public_base_repo( $base_repo ) {
 		if ( ! is_array( $base_repo ) ) {
-			return $base_repo;
+			return null;
 		}
-		$public = $base_repo;
-		foreach ( array( 'url', 'remote_url', 'remoteUrl', 'upstream_url', 'upstreamUrl' ) as $key ) {
-			if ( isset( $public[ $key ] ) && is_string( $public[ $key ] ) ) {
-				$public[ $key ] = $this->redact_url_credentials( $public[ $key ] );
+		$public = array();
+		foreach ( array( 'provider', 'owner', 'name' ) as $key ) {
+			if ( isset( $base_repo[ $key ] ) ) {
+				$public[ $key ] = $base_repo[ $key ];
 			}
 		}
-		unset( $public['credentials'], $public['token'], $public['password'], $public['secret'] );
+		if ( ! isset( $public['provider'] ) ) {
+			return array();
+		}
 
 		return $public;
 	}
