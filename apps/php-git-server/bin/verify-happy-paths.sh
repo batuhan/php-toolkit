@@ -679,7 +679,7 @@ grep -q 'hello diff' "$tmp_root/diffed.txt"
 	-H "$fork_auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"ref":"main"}')" == "202" ]]
-grep -q '"status":"synced"' "$tmp_root/response.txt"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "Repository sync initiated successfully" ]]
 
 [[ "$(status_code "$base_url/api/repos/$fork_repo_id" -H "$fork_auth_header")" == "200" ]]
 [[ "$(json_value webhookDeliveries.0.event < "$tmp_root/response.txt")" == "repo.sync.succeeded" ]]
@@ -874,7 +874,7 @@ $assert( ( $updated['default_branch'] ?? $updated['defaultBranch'] ?? '' ) === '
 $assert( ( $updated['url'] ?? '' ) === getenv( 'PHP_GIT_SERVER_SDK_REPO' ), 'SDK repo update did not expose repository URL' );
 $fork = $client->find_one( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_FORK' ) ) );
 $pulled = $fork->pull_upstream( array( 'ref' => 'main' ) );
-$assert( ( $pulled['status'] ?? '' ) === 'synced', 'SDK pull_upstream failed' );
+$assert( ( $pulled['message'] ?? '' ) === 'Repository sync initiated successfully', 'SDK pull_upstream failed' );
 PHP
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \

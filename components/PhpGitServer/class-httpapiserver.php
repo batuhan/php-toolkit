@@ -148,7 +148,8 @@ class HttpApiServer {
 			if ( $ref ) {
 				$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $ref, false ), null, null );
 			}
-			$this->json( $response, 202, $this->store->pull_upstream( $repo, array_merge( $query, $body ) ) );
+			$this->store->pull_upstream( $repo, array_merge( $query, $body ) );
+			$this->json( $response, 202, array( 'message' => 'Repository sync initiated successfully' ) );
 			return;
 		}
 		if ( 'unset-base-repo' === $resource || 'base' === $resource ) {
