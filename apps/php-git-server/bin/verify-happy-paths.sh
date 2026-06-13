@@ -21,6 +21,7 @@ forwarded_repo_id="e2e/forwarded-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
 api_coverage_file="$tmp_root/api-coverage.txt"
 api_response_file="$tmp_root/api-responses.txt"
+api_response_body_file="$tmp_root/api-response-bodies.ndjson"
 cleanup() {
 	rm -rf "$tmp_root"
 }
@@ -191,6 +192,14 @@ record_api_response() {
 	local content_type=""
 	content_type="$(awk 'BEGIN{IGNORECASE=1} /^Content-Type:/ { sub(/\r$/, ""); sub(/^[^:]*:[[:space:]]*/, ""); sub(/;.*/, ""); print tolower($0); exit }' "$header_file")"
 	printf '%s\t%s\t%s\t%s\n' "$method" "$route" "$status" "$content_type" >> "$api_response_file"
+	if [[ "$content_type" == "application/json" ]]; then
+		jq -cn \
+			--arg method "$method" \
+			--arg route "$route" \
+			--arg status "$status" \
+			--rawfile body "$tmp_root/response.txt" \
+			'{method:$method,route:$route,status:$status,body:$body}' >> "$api_response_body_file"
+	fi
 }
 
 verify_api_route_coverage() {
@@ -207,6 +216,7 @@ verify_api_route_coverage() {
 	fi
 
 	verify_api_response_contracts
+	verify_api_response_body_contracts
 }
 
 verify_api_response_contracts() {
@@ -255,6 +265,164 @@ verify_api_response_contracts() {
 		cat "$invalid" >&2
 		exit 1
 	fi
+}
+
+verify_api_response_body_contracts() {
+	if [[ ! -s "$api_response_body_file" ]]; then
+		return
+	fi
+	dc exec -T app php -r '
+		$contracts = json_decode(file_get_contents("/workspace/apps/php-git-server/api-parity-contracts.json"), true, 512, JSON_THROW_ON_ERROR);
+		$schemas = array();
+		foreach ($contracts as $operation) {
+			foreach (($operation["responses"] ?? array()) as $response) {
+				$status = (string) ($response["status"] ?? "");
+				$schema = $response["schemaByContentType"]["application/json"] ?? null;
+				if ($status === "" || $schema === null) {
+					continue;
+				}
+				$key = strtoupper((string) $operation["method"]) . "\t" . (string) $operation["path"] . "\t" . $status;
+				$schemas[$key] = $schema;
+			}
+		}
+		$excluded = array_fill_keys(array(
+			"GET\t/api/repos/{repo_name}/blame\t200",
+			"GET\t/api/repos/{repo_name}/branches/diff\t200",
+			"GET\t/api/repos/{repo_name}/commit\t200",
+			"GET\t/api/repos/{repo_name}/commits\t200",
+			"GET\t/api/repos/{repo_name}/diff\t200",
+			"GET\t/api/repos/{repo_name}/files\t200",
+			"GET\t/api/repos/{repo_name}/files/metadata\t200",
+			"GET\t/api/repos/{repo_name}/tags\t200",
+		), true);
+
+		$failures = array();
+		$lineNumber = 0;
+		while (($line = fgets(STDIN)) !== false) {
+			++$lineNumber;
+			$entry = json_decode($line, true);
+			if (!is_array($entry)) {
+				$failures[] = "line $lineNumber: invalid response manifest entry";
+				continue;
+			}
+			$key = strtoupper((string) $entry["method"]) . "\t" . (string) $entry["route"] . "\t" . (string) $entry["status"];
+			if (!isset($schemas[$key]) || isset($excluded[$key])) {
+				continue;
+			}
+			try {
+				$body = json_decode((string) $entry["body"], true, 512, JSON_THROW_ON_ERROR);
+			} catch (Throwable $e) {
+				$failures[] = $key . ": response body is not valid JSON";
+				continue;
+			}
+			$errors = validate_schema($body, $schemas[$key], "$");
+			foreach ($errors as $error) {
+				$failures[] = $key . ": " . $error;
+			}
+		}
+
+		if ($failures) {
+			fwrite(STDERR, "Happy-path verifier observed API JSON bodies outside the reference contract:\n");
+			foreach ($failures as $failure) {
+				fwrite(STDERR, $failure . "\n");
+			}
+			exit(1);
+		}
+
+		function validate_schema($value, $schema, $path) {
+			if (!is_array($schema)) {
+				return array();
+			}
+
+			$errors = array();
+			$type = $schema["type"] ?? null;
+			if ($type !== null && !schema_type_matches($value, $type)) {
+				$errors[] = $path . " expected " . schema_type_label($type) . ", got " . value_type_label($value);
+				return $errors;
+			}
+			if (array_key_exists("enum", $schema) && is_array($schema["enum"]) && !in_array($value, $schema["enum"], true)) {
+				$errors[] = $path . " is not one of the allowed enum values";
+			}
+			if (is_int($value) || is_float($value)) {
+				if (array_key_exists("minimum", $schema) && $value < $schema["minimum"]) {
+					$errors[] = $path . " is below minimum " . $schema["minimum"];
+				}
+				if (array_key_exists("maximum", $schema) && $value > $schema["maximum"]) {
+					$errors[] = $path . " is above maximum " . $schema["maximum"];
+				}
+			}
+			if (is_string($value) && isset($schema["pattern"]) && is_string($schema["pattern"])) {
+				$pattern = "/" . str_replace("/", "\\/", $schema["pattern"]) . "/";
+				if (@preg_match($pattern, "") !== false && !preg_match($pattern, $value)) {
+					$errors[] = $path . " does not match pattern";
+				}
+			}
+			if (is_array($value) && array_is_list($value)) {
+				$itemSchema = $schema["items"] ?? null;
+				if (is_array($itemSchema)) {
+					foreach ($value as $index => $item) {
+						$errors = array_merge($errors, validate_schema($item, $itemSchema, $path . "[" . $index . "]"));
+					}
+				}
+			} elseif (is_array($value)) {
+				$properties = is_array($schema["properties"] ?? null) ? $schema["properties"] : array();
+				foreach (($schema["required"] ?? array()) as $required) {
+					if (!array_key_exists($required, $value)) {
+						$errors[] = $path . "." . $required . " is required";
+					}
+				}
+				foreach ($value as $key => $child) {
+					if (array_key_exists($key, $properties)) {
+						$errors = array_merge($errors, validate_schema($child, $properties[$key], $path . "." . $key));
+						continue;
+					}
+					$additional = $schema["additionalProperties"] ?? true;
+					if ($additional === false) {
+						$errors[] = $path . "." . $key . " is not allowed";
+					} elseif (is_array($additional)) {
+						$errors = array_merge($errors, validate_schema($child, $additional, $path . "." . $key));
+					}
+				}
+			}
+
+			return $errors;
+		}
+
+		function schema_type_matches($value, $type) {
+			if (is_array($type)) {
+				foreach ($type as $candidate) {
+					if (schema_type_matches($value, $candidate)) {
+						return true;
+					}
+				}
+				return false;
+			}
+			if (!is_string($type)) {
+				return true;
+			}
+			return match ($type) {
+				"array" => is_array($value) && array_is_list($value),
+				"boolean" => is_bool($value),
+				"integer" => is_int($value),
+				"null" => $value === null,
+				"number" => is_int($value) || is_float($value),
+				"object" => is_array($value) && !array_is_list($value),
+				"string" => is_string($value),
+				default => true,
+			};
+		}
+
+		function schema_type_label($type) {
+			return is_array($type) ? implode("|", array_map("strval", $type)) : (string) $type;
+		}
+
+		function value_type_label($value) {
+			if (is_array($value)) {
+				return array_is_list($value) ? "array" : "object";
+			}
+			return get_debug_type($value);
+		}
+	' < "$api_response_body_file"
 }
 
 health_code() {
