@@ -53,7 +53,7 @@ class RemoteRepository {
 	}
 
 	public function unset_base_repo() {
-		return $this->client->request_repo( $this->id, 'POST', '/unset-base-repo', array(), array( 'repo:write' ) );
+		return $this->client->request_repo( $this->id, 'DELETE', '/base', null, array( 'repo:write' ) );
 	}
 
 	public function create_commit( $options ) {
@@ -77,11 +77,11 @@ class RemoteRepository {
 	}
 
 	public function create_branch( $options ) {
-		return $this->client->request_repo( $this->id, 'POST', '/branches', $options, array( 'git:write', 'git:read' ) );
+		return $this->client->request_repo( $this->id, 'POST', '/branches/create', $options, array( 'git:write', 'git:read' ) );
 	}
 
-	public function delete_branch( $name ) {
-		return $this->client->request_repo( $this->id, 'DELETE', '/branches/' . rawurlencode( $name ), null, array( 'git:write' ) );
+	public function delete_branch( $name, $options = array() ) {
+		return $this->client->request_repo( $this->id, 'DELETE', '/branches', array_merge( $options, array( 'name' => $name ) ), array( 'git:write' ) );
 	}
 
 	public function promote_ephemeral_branch( $source, $target = null, $options = array() ) {
@@ -101,7 +101,7 @@ class RemoteRepository {
 	}
 
 	public function merge( $options ) {
-		return $this->client->request_repo( $this->id, 'POST', '/branches/' . rawurlencode( $options['sourceBranch'] ?? $options['source'] ) . '/merge', $options, array( 'git:write', 'git:read' ) );
+		return $this->client->request_repo( $this->id, 'POST', '/merge', $options, array( 'git:write', 'git:read' ) );
 	}
 
 	public function get_branch_diff( $head, $base = null, $options = array() ) {
@@ -113,7 +113,7 @@ class RemoteRepository {
 					$options,
 					array_filter(
 						array(
-							'head' => $head,
+							'branch' => $head,
 							'base' => $base,
 						),
 						static function ( $value ) {
@@ -144,8 +144,8 @@ class RemoteRepository {
 					$options,
 					array_filter(
 						array(
-							'head' => $head,
-							'base' => $base,
+							'sha'     => $head,
+							'baseSha' => $base,
 						),
 						static function ( $value ) {
 							return null !== $value;
@@ -203,7 +203,7 @@ class RemoteRepository {
 	}
 
 	public function list_files_with_metadata( $options = array() ) {
-		return $this->client->request_repo( $this->id, 'GET', '/list-files-metadata' . $this->query( $options ) );
+		return $this->client->request_repo( $this->id, 'GET', '/files/metadata' . $this->query( $options ) );
 	}
 
 	public function get_file( $path, $options = array() ) {
@@ -219,7 +219,7 @@ class RemoteRepository {
 	}
 
 	public function get_archive_stream( $options = array() ) {
-		return $this->client->request_repo_raw( $this->id, 'GET', '/archive' . $this->query( $options ) );
+		return $this->client->request_repo_raw( $this->id, 'POST', '/archive', $options );
 	}
 
 	public function get_blame( $options ) {
@@ -249,31 +249,31 @@ class RemoteRepository {
 	}
 
 	public function get_note( $sha ) {
-		return $this->client->request_repo( $this->id, 'GET', '/notes/' . rawurlencode( $sha ) );
+		return $this->client->request_repo( $this->id, 'GET', '/notes' . $this->query( array( 'sha' => $sha ) ) );
 	}
 
 	public function create_note( $sha, $content ) {
-		return $this->client->request_repo( $this->id, 'POST', '/notes/' . rawurlencode( $sha ), array( 'content' => $content, 'append' => false ), array( 'git:write' ) );
+		return $this->client->request_repo( $this->id, 'POST', '/notes', array( 'sha' => $sha, 'note' => $content, 'append' => false ), array( 'git:write' ) );
 	}
 
 	public function append_note( $sha, $content ) {
-		return $this->client->request_repo( $this->id, 'POST', '/notes/' . rawurlencode( $sha ), array( 'content' => $content, 'append' => true ), array( 'git:write' ) );
+		return $this->client->request_repo( $this->id, 'POST', '/notes', array( 'sha' => $sha, 'note' => $content, 'append' => true ), array( 'git:write' ) );
 	}
 
 	public function delete_note( $sha ) {
-		return $this->client->request_repo( $this->id, 'DELETE', '/notes/' . rawurlencode( $sha ), null, array( 'git:write' ) );
+		return $this->client->request_repo( $this->id, 'DELETE', '/notes', array( 'sha' => $sha ), array( 'git:write' ) );
 	}
 
 	public function create_git_credential( $name, $credential ) {
-		return $this->client->request_repo( $this->id, 'POST', '/credentials/' . rawurlencode( $name ), $credential, array( 'repo:write' ) );
+		return $this->client->request_repo( $this->id, 'POST', '/git-credentials', array_merge( $credential, array( 'id' => $name ) ), array( 'repo:write' ) );
 	}
 
 	public function update_git_credential( $name, $credential ) {
-		return $this->client->request_repo( $this->id, 'PUT', '/credentials/' . rawurlencode( $name ), $credential, array( 'repo:write' ) );
+		return $this->client->request_repo( $this->id, 'PUT', '/git-credentials/' . rawurlencode( $name ), $credential, array( 'repo:write' ) );
 	}
 
 	public function delete_git_credential( $name ) {
-		return $this->client->request_repo( $this->id, 'DELETE', '/credentials/' . rawurlencode( $name ), null, array( 'repo:write' ) );
+		return $this->client->request_repo( $this->id, 'DELETE', '/git-credentials/' . rawurlencode( $name ), null, array( 'repo:write' ) );
 	}
 
 	public function pull_upstream( $options = array() ) {
