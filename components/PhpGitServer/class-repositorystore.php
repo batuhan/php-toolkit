@@ -209,11 +209,8 @@ class RepositoryStore {
 		$repo->create_branch( $target_ref, $sha );
 
 		return array(
-			'name'                => $name,
-			'sha'                 => $sha,
 			'commit_sha'          => $sha,
 			'message'             => 'branch created',
-			'ref'                 => 'refs/heads/' . $name,
 			'target_branch'       => $name,
 			'target_is_ephemeral' => $target_ephemeral,
 		);
@@ -228,12 +225,9 @@ class RepositoryStore {
 		$this->get_repo( $id )->delete_branch( $this->branch_ref( $name, $ephemeral ) );
 
 		return array(
-			'deleted'             => true,
-			'name'                => $name,
-			'ephemeral'           => $ephemeral,
-			'message'             => 'branch deleted',
-			'target_branch'       => $name,
-			'target_is_ephemeral' => $ephemeral,
+			'name'      => $name,
+			'ephemeral' => $ephemeral,
+			'message'   => 'branch deleted',
 		);
 	}
 
@@ -1147,7 +1141,6 @@ class RepositoryStore {
 		$fs->rm( 'refs/tags/' . $name );
 
 		return array(
-			'deleted' => true,
 			'name'    => $name,
 			'message' => 'tag deleted',
 		);

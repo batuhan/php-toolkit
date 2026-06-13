@@ -100,6 +100,14 @@ json_entry_has_field() {
 	'
 }
 
+json_has_field() {
+	local field="$1"
+	dc exec -T -e JSON_FIELD="$field" app php -r '
+		$value = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+		echo array_key_exists(getenv("JSON_FIELD"), $value) ? "true" : "false";
+	'
+}
+
 json_array_contains() {
 	local field="$1"
 	local expected="$2"
@@ -620,6 +628,9 @@ grep -q 'hello api' "$tmp_root/response.txt"
 [[ "$(json_value target_is_ephemeral < "$tmp_root/response.txt")" == "false" ]]
 feature_branch_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
 [[ "$feature_branch_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_has_field name < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field sha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field ref < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
 	-X POST \
@@ -635,6 +646,9 @@ feature_branch_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
 [[ "$(json_value name < "$tmp_root/response.txt")" == "delete-me" ]]
 [[ "$(json_value ephemeral < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_value message < "$tmp_root/response.txt")" == "branch deleted" ]]
+[[ "$(json_has_field deleted < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field target_branch < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field target_is_ephemeral < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
 	-X POST \
@@ -979,6 +993,7 @@ grep -q 'v1' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags/v1" -X DELETE -H "$auth_header")" == "200" ]]
 [[ "$(json_value name < "$tmp_root/response.txt")" == "v1" ]]
 [[ "$(json_value message < "$tmp_root/response.txt")" == "tag deleted" ]]
+[[ "$(json_has_field deleted < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
 	-X POST \
