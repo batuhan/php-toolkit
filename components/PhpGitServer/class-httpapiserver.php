@@ -286,7 +286,11 @@ class HttpApiServer {
 		}
 		if ( ( 'head-file' === $resource || 'files' === $resource ) && 'HEAD' === $method && isset( $query['path'] ) ) {
 			$file = $this->store->head_file( $repo, $query['path'], $query );
+			if ( $this->send_not_modified_if_fresh( $request, $response, $file ) ) {
+				return;
+			}
 			$response->send_http_code( 200 );
+			$response->send_header( 'Accept-Ranges', 'bytes' );
 			$response->send_header( 'ETag', $file['etag'] );
 			$response->send_header( 'Content-Length', $file['size'] );
 			$response->send_header( 'Last-Modified', $file['lastModified'] );
@@ -559,6 +563,9 @@ class HttpApiServer {
 		$content_start = 0;
 		$content_end   = strlen( $content ) - 1;
 		$status        = 200;
+		if ( $this->send_not_modified_if_fresh( $request, $response, $file ) ) {
+			return;
+		}
 		$range         = $request->get_header( 'range' );
 		if ( is_string( $range ) && preg_match( '/^bytes=(\d*)-(\d*)$/', $range, $matches ) ) {
 			$start = '' === $matches[1] ? null : (int) $matches[1];
@@ -587,6 +594,50 @@ class HttpApiServer {
 		if ( ! $headers_only ) {
 			$response->append_bytes( $body );
 		}
+		$response->close_writing();
+	}
+
+	private function send_not_modified_if_fresh( IncomingRequest $request, ResponseWriteStream $response, $file ) {
+		if ( $this->etag_matches( $request->get_header( 'if-none-match' ), $file['etag'] ?? null ) ) {
+			$this->send_not_modified( $response, $file );
+			return true;
+		}
+		if ( null !== $request->get_header( 'if-none-match' ) ) {
+			return false;
+		}
+		$if_modified_since = $request->get_header( 'if-modified-since' );
+		if ( ! $if_modified_since || empty( $file['lastModified'] ) ) {
+			return false;
+		}
+		$since = strtotime( $if_modified_since );
+		$last  = strtotime( $file['lastModified'] );
+		if ( false === $since || false === $last || $since < $last ) {
+			return false;
+		}
+		$this->send_not_modified( $response, $file );
+
+		return true;
+	}
+
+	private function etag_matches( $header, $etag ) {
+		if ( ! is_string( $header ) || ! is_string( $etag ) || '' === trim( $header ) ) {
+			return false;
+		}
+		foreach ( explode( ',', $header ) as $candidate ) {
+			$candidate = trim( $candidate );
+			if ( '*' === $candidate || $candidate === $etag || $candidate === 'W/' . $etag ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private function send_not_modified( ResponseWriteStream $response, $file ) {
+		$response->send_http_code( 304 );
+		$response->send_header( 'Accept-Ranges', 'bytes' );
+		$response->send_header( 'ETag', $file['etag'] );
+		$response->send_header( 'Last-Modified', $file['lastModified'] );
 		$response->close_writing();
 	}
 

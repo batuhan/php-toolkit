@@ -24,10 +24,12 @@ trap cleanup EXIT
 status_code() {
 	local url="$1"
 	shift
+	: > "$tmp_root/response.txt"
 	curl -sS -o "$tmp_root/response.txt" -w '%{http_code}' "$@" "$url"
 }
 
 health_code() {
+	: > "$tmp_root/response.txt"
 	curl -s -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/health" || true
 }
 
@@ -434,6 +436,16 @@ grep -q 'hello api' "$tmp_root/file-stream.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -I -H "$auth_header")" == "200" ]]
 grep -qi 'etag:' "$tmp_root/response.txt"
+file_etag="$(awk 'tolower($0) ~ /^etag:/ { sub(/\r$/, ""); sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$tmp_root/response.txt")"
+file_last_modified="$(awk 'tolower($0) ~ /^last-modified:/ { sub(/\r$/, ""); sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$tmp_root/response.txt")"
+[[ -n "$file_etag" ]]
+[[ -n "$file_last_modified" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H "If-None-Match: $file_etag")" == "304" ]]
+[[ ! -s "$tmp_root/response.txt" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H "If-Modified-Since: $file_last_modified")" == "304" ]]
+[[ ! -s "$tmp_root/response.txt" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
 [[ "$(cat "$tmp_root/response.txt")" == "hello" ]]

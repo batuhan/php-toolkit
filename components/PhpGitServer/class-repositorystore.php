@@ -412,6 +412,7 @@ class RepositoryStore {
 		$oid        = $repo->find_hash_by_path( $path, $commit_sha );
 		$object     = $repo->read_object( $oid );
 		$content    = $object->consume_all();
+		$commit     = $repo->read_object( $commit_sha )->as_commit();
 
 		return array(
 			'path'        => $path,
@@ -420,7 +421,7 @@ class RepositoryStore {
 			'encoding'    => 'utf-8',
 			'size'        => strlen( $content ),
 			'etag'        => '"' . $oid . '"',
-			'lastModified' => gmdate( 'D, d M Y H:i:s' ) . ' GMT',
+			'lastModified' => $this->http_date_for_git_time( $commit->committer_date ),
 			'contentType' => $this->content_type_for_path( $path ),
 		);
 	}
@@ -2016,6 +2017,18 @@ class RepositoryStore {
 			return ( new \DateTimeImmutable( (string) $time ) )->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d\TH:i:s\Z' );
 		} catch ( \Exception $e ) {
 			return gmdate( 'Y-m-d\TH:i:s\Z' );
+		}
+	}
+
+	private function http_date_for_git_time( $time ) {
+		if ( preg_match( '/^(\d+)\s+([+-]\d{2})(\d{2})$/', (string) $time, $matches ) ) {
+			return gmdate( 'D, d M Y H:i:s', (int) $matches[1] ) . ' GMT';
+		}
+		try {
+			$timestamp = ( new \DateTimeImmutable( (string) $time ) )->getTimestamp();
+			return gmdate( 'D, d M Y H:i:s', $timestamp ) . ' GMT';
+		} catch ( \Exception $e ) {
+			return gmdate( 'D, d M Y H:i:s' ) . ' GMT';
 		}
 	}
 
