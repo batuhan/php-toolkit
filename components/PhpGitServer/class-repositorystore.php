@@ -24,8 +24,8 @@ class RepositoryStore {
 			throw new ApiError( 'repository already exists', 409 );
 		}
 		$this->ensure_dir( $repo_path );
-		$default_branch = $options['default_branch'] ?? $options['defaultBranch'] ?? 'main';
 		$base_repo      = $options['base_repo'] ?? $options['baseRepo'] ?? null;
+		$default_branch = $options['default_branch'] ?? $options['defaultBranch'] ?? $this->default_branch_for_new_repo( $base_repo );
 		$webhooks       = $options['webhooks'] ?? array();
 		$repo           = new GitRepository(
 			LocalFilesystem::create( $repo_path . '/git' ),
@@ -1667,6 +1667,21 @@ class RepositoryStore {
 		return $base_repo['name'] ?? null;
 	}
 
+	private function default_branch_for_new_repo( $base_repo ) {
+		if ( is_array( $base_repo ) && $this->is_internal_fork( $base_repo ) ) {
+			$source_id = $this->internal_source_id( $base_repo );
+			if ( $source_id ) {
+				try {
+					return $this->read_metadata( $source_id )['default_branch'] ?? 'main';
+				} catch ( ApiError $e ) {
+					unset( $e );
+				}
+			}
+		}
+
+		return 'main';
+	}
+
 	private function content_type_for_path( $path ) {
 		$extension = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
 		$types     = array(
@@ -1689,8 +1704,14 @@ class RepositoryStore {
 		try {
 			return $repo->get_branch_tip( $ref );
 		} catch ( GitException $e ) {
-			return $repo->get_branch_tip( $this->branch_ref( $ref, $this->bool_option( $options, 'ephemeral' ) ) );
+			unset( $e );
 		}
+		try {
+			return $repo->get_branch_tip( $this->branch_ref( $ref, $this->bool_option( $options, 'ephemeral' ) ) );
+		} catch ( GitException $e ) {
+			unset( $e );
+		}
+		return $repo->get_branch_tip( 'refs/tags/' . $ref );
 	}
 
 	private function format_signature( $signature ) {

@@ -9,6 +9,9 @@ sdk_base_url="${PHP_GIT_SERVER_SDK_BASE_URL:-http://127.0.0.1/api}"
 repo_id="e2e/git-cli-$(date +%s)-$$"
 api_repo_id="e2e/api-$(date +%s)-$$"
 fork_repo_id="e2e/fork-$(date +%s)-$$"
+inherit_repo_id="e2e/inherit-source-$(date +%s)-$$"
+inherit_fork_repo_id="e2e/inherit-fork-$(date +%s)-$$"
+tag_fork_repo_id="e2e/tag-fork-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
 cleanup() {
 	rm -rf "$tmp_root"
@@ -159,6 +162,38 @@ auth_header="Authorization: Bearer $jwt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
 [[ "$(json_value id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$inherit_repo_id\",\"defaultBranch\":\"develop\"}")" == "201" ]]
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$inherit_repo_id\",\"scopes\":[\"repo:write\",\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+inherit_jwt="$(json_value token < "$tmp_root/response.txt")"
+inherit_auth_header="Authorization: Bearer $inherit_jwt"
+[[ "$(status_code "$base_url/api/repos/$inherit_repo_id/commits" \
+	-X POST \
+	-H "$inherit_auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"develop","commitMessage":"develop source","files":[{"path":"docs/inherited.txt","content":"hello inherited develop"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$inherit_fork_repo_id\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$inherit_repo_id\"}}")" == "201" ]]
+[[ "$(json_value defaultBranch < "$tmp_root/response.txt")" == "develop" ]]
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$inherit_fork_repo_id\",\"scopes\":[\"git:read\"],\"ttl\":3600}")" == "200" ]]
+inherit_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
+[[ "$(status_code "$base_url/api/repos/$inherit_fork_repo_id/files?path=docs/inherited.txt" -H "Authorization: Bearer $inherit_fork_jwt")" == "200" ]]
+grep -q 'hello inherited develop' "$tmp_root/response.txt"
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
 	-X POST \
 	-H "$auth_header" \
@@ -166,6 +201,25 @@ auth_header="Authorization: Bearer $jwt"
 	-d '{"commitMessage":"api commit","files":[{"path":"docs/hello.txt","content":"hello api"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"name\":\"fork-snapshot\",\"sha\":\"$commit_sha\"}")" == "201" ]]
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$tag_fork_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$api_repo_id\",\"ref\":\"fork-snapshot\"}}")" == "201" ]]
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$tag_fork_repo_id\",\"scopes\":[\"git:read\"],\"ttl\":3600}")" == "200" ]]
+tag_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
+[[ "$(status_code "$base_url/api/repos/$tag_fork_repo_id/files?path=docs/hello.txt" -H "Authorization: Bearer $tag_fork_jwt")" == "200" ]]
+grep -q 'hello api' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
 [[ "$(json_value webhooks.0.id < "$tmp_root/response.txt")" == "health" ]]

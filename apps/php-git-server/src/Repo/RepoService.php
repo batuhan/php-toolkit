@@ -22,10 +22,13 @@ final class RepoService {
 		$this->store = new RepositoryStore($this->config->dataDir . '/repositories');
 	}
 
-	public function create(string $id, string $defaultBranch = 'main', array $options = []): array {
+	public function create(string $id, ?string $defaultBranch = null, array $options = []): array {
 		RepoPattern::assertRepoId($id);
-		$record = $this->store->create_repo($id, $options + ['default_branch' => $defaultBranch]);
-		$this->remember($id, $defaultBranch);
+		if (null !== $defaultBranch) {
+			$options += ['default_branch' => $defaultBranch];
+		}
+		$record = $this->store->create_repo($id, $options);
+		$this->remember($id, (string) ($record['default_branch'] ?? $record['defaultBranch'] ?? $defaultBranch ?? 'main'));
 
 		return $this->withRemote($record);
 	}

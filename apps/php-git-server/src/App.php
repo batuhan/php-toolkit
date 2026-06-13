@@ -137,7 +137,9 @@ final class App {
 			$this->json(403, ['error' => 'repo_not_allowed_by_token_pattern']);
 			return;
 		}
-		$defaultBranch = (string) ($body['defaultBranch'] ?? $body['default_branch'] ?? 'main');
+		$defaultBranch = isset($body['defaultBranch']) || isset($body['default_branch'])
+			? (string) ($body['defaultBranch'] ?? $body['default_branch'])
+			: null;
 		$this->json(201, $this->repos->create($repo, $defaultBranch, $body));
 	}
 

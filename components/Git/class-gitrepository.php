@@ -371,6 +371,7 @@ class GitRepository {
 			false !== strpos( $branch_name, '/' ) &&
 			0 !== strncmp( $branch_name, 'refs/heads/', strlen( 'refs/heads/' ) ) &&
 			0 !== strncmp( $branch_name, 'refs/remotes/', strlen( 'refs/remotes/' ) ) &&
+			0 !== strncmp( $branch_name, 'refs/tags/', strlen( 'refs/tags/' ) ) &&
 			0 !== strncmp( $branch_name, 'refs/ephemeral/heads/', strlen( 'refs/ephemeral/heads/' ) )
 		) {
 			_doing_it_wrong( __METHOD__, 'Invalid ref name: ' . $branch_name, '1.0.0' );
