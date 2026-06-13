@@ -20,6 +20,7 @@ jwt_create_repo_id="e2e/jwt-create-$(date +%s)-$$"
 forwarded_repo_id="e2e/forwarded-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
 api_coverage_file="$tmp_root/api-coverage.txt"
+api_response_file="$tmp_root/api-responses.txt"
 cleanup() {
 	rm -rf "$tmp_root"
 }
@@ -33,7 +34,17 @@ status_code() {
 	method="$(curl_method "${args[@]}")"
 	record_api_route "$method" "$url"
 	: > "$tmp_root/response.txt"
-	curl -sS -o "$tmp_root/response.txt" -w '%{http_code}' "${args[@]}" "$url"
+	local header_file
+	header_file="$(curl_header_file "${args[@]}")"
+	if [[ -z "$header_file" || "$header_file" == "-" ]]; then
+		header_file="$tmp_root/status-headers.txt"
+		args=(-D "$header_file" "${args[@]}")
+	fi
+	: > "$header_file"
+	local code
+	code="$(curl -sS -o "$tmp_root/response.txt" -w '%{http_code}' "${args[@]}" "$url")"
+	record_api_response "$method" "$url" "$code" "$header_file"
+	printf '%s' "$code"
 }
 
 curl_method() {
@@ -53,9 +64,21 @@ curl_method() {
 	printf '%s' "${method^^}"
 }
 
-record_api_route() {
-	local method="$1"
-	local url="$2"
+curl_header_file() {
+	local index
+	for (( index = 1; index <= $#; index++ )); do
+		case "${!index}" in
+			-D|--dump-header)
+				local next=$((index + 1))
+				printf '%s' "${!next:-}"
+				return
+				;;
+		esac
+	done
+}
+
+api_route_for_url() {
+	local url="$1"
 	local path="${url#"$base_url"}"
 	path="${path%%\?*}"
 	if [[ "$path" != /api/repos && "$path" != /api/repos/* ]]; then
@@ -142,9 +165,32 @@ record_api_route() {
 			route="/api/repos/{repo_name}"
 			;;
 	esac
+	printf '%s' "$route"
+}
+
+record_api_route() {
+	local method="$1"
+	local url="$2"
+	local route
+	route="$(api_route_for_url "$url")"
 	if [[ -n "$route" ]]; then
 		printf '%s %s\n' "$method" "$route" >> "$api_coverage_file"
 	fi
+}
+
+record_api_response() {
+	local method="$1"
+	local url="$2"
+	local status="$3"
+	local header_file="$4"
+	local route
+	route="$(api_route_for_url "$url")"
+	if [[ -z "$route" || "$status" != 2* ]]; then
+		return
+	fi
+	local content_type=""
+	content_type="$(awk 'BEGIN{IGNORECASE=1} /^Content-Type:/ { sub(/\r$/, ""); sub(/^[^:]*:[[:space:]]*/, ""); sub(/;.*/, ""); print tolower($0); exit }' "$header_file")"
+	printf '%s\t%s\t%s\t%s\n' "$method" "$route" "$status" "$content_type" >> "$api_response_file"
 }
 
 verify_api_route_coverage() {
@@ -157,6 +203,56 @@ verify_api_route_coverage() {
 	if [[ -s "$missing" ]]; then
 		echo "Happy-path verifier did not exercise every non-deprecated API route:" >&2
 		cat "$missing" >&2
+		exit 1
+	fi
+
+	verify_api_response_contracts
+}
+
+verify_api_response_contracts() {
+	local expected="$tmp_root/api-expected-responses.txt"
+	local actual="$tmp_root/api-actual-responses.txt"
+	local invalid="$tmp_root/api-invalid-responses.txt"
+	jq -r '
+		.[] as $operation
+		| $operation.responses[]
+		| select(.status | test("^2"))
+		| .status as $status
+		| if ((.contentTypes // []) | length) == 0 then
+			[$operation.method, $operation.path, $status, ""]
+		else
+			(.contentTypes // [])[]
+			| [$operation.method, $operation.path, $status, (split(";")[0] | ascii_downcase)]
+		end
+		| @tsv
+	' "$app_dir/api-parity-contracts.json" | sort -u > "$expected"
+	sort -u "$api_response_file" > "$actual"
+	awk -F '\t' '
+		NR == FNR {
+			method_route = $1 FS $2
+			status_key = method_route FS $3
+			expected_method_route[method_route] = 1
+			expected_response[status_key FS $4] = 1
+			if ($4 == "") {
+				wildcard_content_type[status_key] = 1
+			}
+			next
+		}
+		{
+			method_route = $1 FS $2
+			status_key = method_route FS $3
+			if (!(method_route in expected_method_route)) {
+				next
+			}
+			if ((status_key in wildcard_content_type) || (status_key FS $4 in expected_response)) {
+				next
+			}
+			print
+		}
+	' "$expected" "$actual" > "$invalid"
+	if [[ -s "$invalid" ]]; then
+		echo "Happy-path verifier observed API 2xx responses outside the reference contract:" >&2
+		cat "$invalid" >&2
 		exit 1
 	fi
 }
