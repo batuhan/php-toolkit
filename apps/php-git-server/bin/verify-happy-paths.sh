@@ -1701,6 +1701,27 @@ merge_source_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
+	-d '{"target_branch":"main","strategy":"merge"}')" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "merge source_branch is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"source_branch":"feature","strategy":"merge"}')" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "merge target_branch is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"source_branch":"feature","target_branch":"main"}')" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "merge strategy is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
 	-d '{"source_branch":"feature","target_branch":"main","strategy":"merge","commit_message":"Merge feature"}')" == "200" ]]
 merge_commit_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
 [[ "$merge_commit_sha" =~ ^[0-9a-f]{40}$ ]]

@@ -125,11 +125,21 @@ class HttpApiServer {
 		}
 		if ( 'merge' === $resource ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
-			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main';
+			$source_branch = $body['sourceBranch'] ?? $body['source_branch'] ?? $body['source'] ?? null;
+			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? null;
+			if ( ! is_string( $source_branch ) || '' === trim( $source_branch ) ) {
+				throw new ApiError( 'merge source_branch is required', 400 );
+			}
+			if ( ! is_string( $target_branch ) || '' === trim( $target_branch ) ) {
+				throw new ApiError( 'merge target_branch is required', 400 );
+			}
+			if ( ! isset( $body['strategy'] ) || ! is_string( $body['strategy'] ) || '' === trim( $body['strategy'] ) ) {
+				throw new ApiError( 'merge strategy is required', 400 );
+			}
 			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? false );
 			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
 			try {
-				$this->json( $response, 200, $this->store->merge_branch( $repo, $body['sourceBranch'] ?? $body['source_branch'] ?? $body['source'] ?? null, $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main', $body ) );
+				$this->json( $response, 200, $this->store->merge_branch( $repo, $source_branch, $target_branch, $body ) );
 			} catch ( ApiError $e ) {
 				if ( 409 === (int) $e->status_code ) {
 					$this->json( $response, 409, array( 'error' => $e->getMessage() ) );
