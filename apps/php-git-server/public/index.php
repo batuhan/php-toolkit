@@ -9,7 +9,9 @@ use PhpGitServer\Db\Database;
 require dirname(__DIR__) . '/vendor/autoload.php';
 
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
-if (str_starts_with($path, '/admin')) {
+$isAdminPath = $path === '/admin' || str_starts_with($path, '/admin/');
+if ($isAdminPath) {
+	session_name('PHPGITADMINSESSID');
 	session_set_cookie_params([
 		'path' => '/admin',
 		'httponly' => true,

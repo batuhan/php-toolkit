@@ -33,6 +33,7 @@ final class App {
 	public function handle(): void {
 		$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 		$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+		$isAdminPath = $this->isAdminPath($path);
 
 		try {
 			if ($this->isGitHttpPath($path)) {
@@ -60,18 +61,23 @@ final class App {
 				$this->handlePhpGitServerApi($method);
 				return;
 			}
+			if (!$isAdminPath) {
+				$this->json(404, ['error' => 'not_found']);
+				return;
+			}
+			$this->sendAdminHeaders();
 			if ($path === '/admin/login' && $method === 'POST') {
+				$this->requireAdminCsrf();
 				$this->login();
 				return;
 			}
-			if ($path === '/admin/logout') {
-				$_SESSION = [];
-				session_destroy();
-				$this->redirect('/admin');
+			if ($path === '/admin/logout' && $method !== 'POST') {
+				$this->text(405, 'method_not_allowed');
 				return;
 			}
-			if (!str_starts_with($path, '/admin')) {
-				$this->json(404, ['error' => 'not_found']);
+			if ($path === '/admin/logout') {
+				$this->requireAdminCsrf();
+				$this->logout();
 				return;
 			}
 			if (!$this->adminLoggedIn()) {
@@ -79,16 +85,19 @@ final class App {
 				return;
 			}
 			if ($path === '/admin/tokens' && $method === 'POST') {
+				$this->requireAdminCsrf();
 				$this->adminCreateToken();
 				return;
 			}
 			if ($path === '/admin/tokens/revoke' && $method === 'POST') {
+				$this->requireAdminCsrf();
 				$this->tokens->revoke((int) ($_POST['id'] ?? 0));
 				$this->flash('Token revoked.');
 				$this->redirect('/admin');
 				return;
 			}
 			if ($path === '/admin/repos' && $method === 'POST') {
+				$this->requireAdminCsrf();
 				$this->adminCreateRepo();
 				return;
 			}
@@ -289,13 +298,23 @@ final class App {
 			$this->redirect('/admin');
 			return;
 		}
+		session_regenerate_id(true);
 		$_SESSION['admin'] = true;
+		$this->redirect('/admin');
+	}
+
+	private function logout(): void {
+		$_SESSION = [];
+		if (session_status() === PHP_SESSION_ACTIVE) {
+			session_destroy();
+		}
 		$this->redirect('/admin');
 	}
 
 	private function loginPage(): void {
 		$this->page('PHP Git Server Admin', '
 			<form method="post" action="/admin/login" class="panel">
+				' . $this->csrfField() . '
 				<label>Password <input type="password" name="password" autofocus></label>
 				<button>Sign in</button>
 			</form>
@@ -305,9 +324,10 @@ final class App {
 	private function adminDashboard(): void {
 		$tokens = $this->tokens->list();
 		$repos = $this->repos->list();
+		$csrfField = $this->csrfField();
 		$tokenRows = '';
 		foreach ($tokens as $token) {
-			$tokenRows .= '<tr><td>' . $this->e((string) $token['label']) . '</td><td><code>' . $this->e((string) $token['repo_pattern']) . '</code></td><td>' . $this->e((string) $token['scopes_json']) . '</td><td>' . $this->e((string) ($token['expires_at'] ?? 'never')) . '</td><td>' . ($token['revoked_at'] ? 'revoked' : '<form method="post" action="/admin/tokens/revoke"><input type="hidden" name="id" value="' . (int) $token['id'] . '"><button>Revoke</button></form>') . '</td></tr>';
+			$tokenRows .= '<tr><td>' . $this->e((string) $token['label']) . '</td><td><code>' . $this->e((string) $token['repo_pattern']) . '</code></td><td>' . $this->e((string) $token['scopes_json']) . '</td><td>' . $this->e((string) ($token['expires_at'] ?? 'never')) . '</td><td>' . ($token['revoked_at'] ? 'revoked' : '<form method="post" action="/admin/tokens/revoke">' . $csrfField . '<input type="hidden" name="id" value="' . (int) $token['id'] . '"><button>Revoke</button></form>') . '</td></tr>';
 		}
 		$repoRows = '';
 		foreach ($repos as $repo) {
@@ -316,10 +336,11 @@ final class App {
 		}
 
 		$this->page('PHP Git Server Admin', '
-			<div class="top"><strong>PHP Git Server Admin</strong><a href="/admin/logout">Sign out</a></div>
+			<div class="top"><strong>PHP Git Server Admin</strong><form method="post" action="/admin/logout">' . $this->csrfField() . '<button>Sign out</button></form></div>
 			' . $this->flashHtml() . '
 			<section class="grid">
 				<form method="post" action="/admin/tokens" class="panel">
+					' . $this->csrfField() . '
 					<h2>Create Git key</h2>
 					<label>Label <input name="label" value="local test"></label>
 					<label>Allowed repo pattern <input name="repo_pattern" value="test/*"></label>
@@ -328,6 +349,7 @@ final class App {
 					<button>Create key</button>
 				</form>
 				<form method="post" action="/admin/repos" class="panel">
+					' . $this->csrfField() . '
 					<h2>Create repo</h2>
 					<label>Repo id <input name="repo_id" value="test/example"></label>
 					<label>Default branch <input name="default_branch" value="main"></label>
@@ -343,6 +365,36 @@ final class App {
 
 	private function adminLoggedIn(): bool {
 		return ($_SESSION['admin'] ?? false) === true;
+	}
+
+	private function isAdminPath(string $path): bool {
+		return $path === '/admin' || str_starts_with($path, '/admin/');
+	}
+
+	private function sendAdminHeaders(): void {
+		header('Cache-Control: no-store');
+		header('Referrer-Policy: no-referrer');
+		header('X-Content-Type-Options: nosniff');
+		header('X-Frame-Options: DENY');
+	}
+
+	private function csrfToken(): string {
+		if (!isset($_SESSION['csrf']) || !is_string($_SESSION['csrf'])) {
+			$_SESSION['csrf'] = bin2hex(random_bytes(32));
+		}
+
+		return $_SESSION['csrf'];
+	}
+
+	private function csrfField(): string {
+		return '<input type="hidden" name="_csrf" value="' . $this->e($this->csrfToken()) . '">';
+	}
+
+	private function requireAdminCsrf(): void {
+		$posted = (string) ($_POST['_csrf'] ?? '');
+		if ($posted === '' || !hash_equals($this->csrfToken(), $posted)) {
+			throw new \RuntimeException('admin_csrf_invalid');
+		}
 	}
 
 	private function jsonBody(): array {

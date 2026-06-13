@@ -53,6 +53,18 @@ json_value() {
 	'
 }
 
+html_attr_value() {
+	local field="$1"
+	dc exec -T -e HTML_FIELD="$field" app php -r '
+		$html = stream_get_contents(STDIN);
+		$field = preg_quote(getenv("HTML_FIELD"), "/");
+		if (!preg_match("/name=\"" . $field . "\" value=\"([^\"]*)\"/", $html, $matches)) {
+			exit(1);
+		}
+		echo html_entity_decode($matches[1], ENT_QUOTES | ENT_SUBSTITUTE, "UTF-8");
+	'
+}
+
 if ! git lfs version >/dev/null 2>&1; then
 	echo "git-lfs is required for PHP Git Server happy-path verification" >&2
 	exit 1
@@ -67,6 +79,32 @@ for _ in $(seq 1 30); do
 	sleep 1
 done
 [[ "$(health_code)" == "200" ]]
+
+admin_cookie="$tmp_root/admin-cookie.txt"
+admin_headers="$tmp_root/admin-headers.txt"
+[[ "$(status_code "$base_url/administrator")" == "404" ]]
+grep -q 'not_found' "$tmp_root/response.txt"
+[[ "$(curl -sS -D "$admin_headers" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin")" == "200" ]]
+grep -q 'PHP Git Server Admin' "$tmp_root/response.txt"
+grep -qi 'Set-Cookie: PHPGITADMINSESSID=.*Path=/admin' "$admin_headers"
+grep -qi 'HttpOnly' "$admin_headers"
+grep -qi 'SameSite=Lax' "$admin_headers"
+grep -qi 'X-Frame-Options: DENY' "$admin_headers"
+admin_csrf="$(html_attr_value _csrf < "$tmp_root/response.txt")"
+[[ -n "$admin_csrf" ]]
+[[ "$(status_code "$base_url/admin/login" -b "$admin_cookie" -c "$admin_cookie" -X POST -d 'password=admin')" == "400" ]]
+grep -q 'admin_csrf_invalid' "$tmp_root/response.txt"
+[[ "$(curl -sS -D "$admin_headers" -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin/login" -X POST --data-urlencode "_csrf=$admin_csrf" --data-urlencode 'password=admin')" == "303" ]]
+grep -qi 'Location: /admin' "$admin_headers"
+[[ "$(curl -sS -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin")" == "200" ]]
+grep -q 'Create Git key' "$tmp_root/response.txt"
+admin_csrf="$(html_attr_value _csrf < "$tmp_root/response.txt")"
+[[ "$(status_code "$base_url/admin/tokens" -b "$admin_cookie" -c "$admin_cookie" -X POST -d 'label=blocked&repo_pattern=e2e/*&scopes=git:read&ttl_hours=1')" == "400" ]]
+grep -q 'admin_csrf_invalid' "$tmp_root/response.txt"
+[[ "$(curl -sS -D "$admin_headers" -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin/tokens" -X POST --data-urlencode "_csrf=$admin_csrf" --data-urlencode 'label=admin verifier' --data-urlencode 'repo_pattern=e2e/*' --data-urlencode 'scopes=git:read' --data-urlencode 'ttl_hours=1')" == "303" ]]
+grep -qi 'Location: /admin' "$admin_headers"
+[[ "$(status_code "$base_url/api/repos" -b "$admin_cookie")" == "401" ]]
+grep -q 'missing token' "$tmp_root/response.txt"
 
 key="$(
 	dc exec -T app php -r '
