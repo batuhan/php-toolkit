@@ -46,6 +46,7 @@ class RepositoryStore {
 				'webhooks'       => is_array( $webhooks ) ? array_values( $webhooks ) : array(),
 				'webhook_deliveries' => array(),
 				'import_archival' => null,
+				'sync_run_count' => 0,
 				'credentials'    => array(),
 				'notes'          => array(),
 				'deleted'        => false,
@@ -964,26 +965,40 @@ class RepositoryStore {
 		if ( ! is_array( $base_repo ) ) {
 			throw new ApiError( 'repository does not have an upstream', 422 );
 		}
-		if ( $this->is_internal_fork( $base_repo ) ) {
-			return $this->pull_internal_upstream( $id, $base_repo, $metadata, $options );
-		}
-		$url = $this->upstream_url( $base_repo, $metadata );
-		if ( ! $url ) {
-			throw new ApiError( 'upstream url could not be derived', 422 );
-		}
-		$repo = $this->get_repo( $id );
-		$ref = $options['ref'] ?? $base_repo['default_branch'] ?? $metadata['default_branch'];
-		$repo->add_remote( 'upstream', $url );
-		$remote = $repo->get_remote_client( 'upstream' );
-		$sha = $remote->pull( 'refs/heads/' . $ref, array( 'force' => true ) );
-		$metadata['updated_at'] = gmdate( 'c' );
-		$this->write_metadata( $id, $metadata );
+		$started_at = gmdate( 'c' );
+		$previous_runs = (int) ( $metadata['sync_run_count'] ?? 0 );
+		$ref = $options['ref'] ?? $base_repo['ref'] ?? $base_repo['default_branch'] ?? $metadata['default_branch'];
+		$this->dispatch_sync_webhooks( $id, 'repo.sync.started', $previous_runs, 0 === $previous_runs, $started_at, null, null );
+		try {
+			if ( $this->is_internal_fork( $base_repo ) ) {
+				$result = $this->pull_internal_upstream( $id, $base_repo, $metadata, $options );
+			} else {
+				$url = $this->upstream_url( $base_repo, $metadata );
+				if ( ! $url ) {
+					throw new ApiError( 'upstream url could not be derived', 422 );
+				}
+				$repo = $this->get_repo( $id );
+				$repo->add_remote( 'upstream', $url );
+				$remote = $repo->get_remote_client( 'upstream' );
+				$sha = $remote->pull( 'refs/heads/' . $ref, array( 'force' => true ) );
+				$metadata = $this->read_metadata( $id );
+				$metadata['updated_at'] = gmdate( 'c' );
+				$this->write_metadata( $id, $metadata );
+				$result = array(
+					'status' => 'synced',
+					'ref'    => $ref,
+					'sha'    => $sha,
+				);
+			}
+			$run_count = $this->finish_sync_run( $id );
+			$this->dispatch_sync_webhooks( $id, 'repo.sync.succeeded', $run_count, 1 === $run_count, $started_at, gmdate( 'c' ), null );
 
-		return array(
-			'status' => 'synced',
-			'ref'    => $ref,
-			'sha'    => $sha,
-		);
+			return $result;
+		} catch ( \Exception $e ) {
+			$run_count = $this->finish_sync_run( $id );
+			$this->dispatch_sync_webhooks( $id, 'repo.sync.failed', $run_count, 1 === $run_count, $started_at, gmdate( 'c' ), $this->sync_error_message( $e ) );
+			throw $e;
+		}
 	}
 
 	public function lfs_path( $id, $oid ) {
@@ -1065,6 +1080,27 @@ class RepositoryStore {
 		);
 	}
 
+	public function dispatch_sync_webhooks( $id, $event, $run_count, $is_first_sync, $started_at, $completed_at = null, $error = null ) {
+		$payload = array(
+			'type' => $event,
+			'repository' => array(
+				'id'  => $id,
+				'url' => $id,
+			),
+			'run_count'     => $run_count,
+			'is_first_sync' => $is_first_sync,
+			'started_at'    => $started_at,
+		);
+		if ( null !== $completed_at ) {
+			$payload['completed_at'] = $completed_at;
+		}
+		if ( null !== $error ) {
+			$payload['error'] = $error;
+		}
+
+		return $this->dispatch_webhooks( $id, $event, $payload );
+	}
+
 	public function dispatch_webhooks( $id, $event, $payload ) {
 		$metadata = $this->read_metadata( $id );
 		$webhooks = is_array( $metadata['webhooks'] ?? null ) ? $metadata['webhooks'] : array();
@@ -1080,7 +1116,7 @@ class RepositoryStore {
 			if ( is_string( $events ) ) {
 				$events = array( $events );
 			}
-			if ( ! in_array( $event, $events, true ) && ! in_array( '*', $events, true ) ) {
+			if ( ! $this->webhook_subscribes_to_event( $events, $event ) ) {
 				continue;
 			}
 			$deliveries[] = $this->deliver_webhook( $event, $payload, $webhook, $index );
@@ -1092,6 +1128,23 @@ class RepositoryStore {
 		}
 
 		return $deliveries;
+	}
+
+	private function finish_sync_run( $id ) {
+		$metadata = $this->read_metadata( $id );
+		$metadata['sync_run_count'] = (int) ( $metadata['sync_run_count'] ?? 0 ) + 1;
+		$metadata['updated_at'] = gmdate( 'c' );
+		$this->write_metadata( $id, $metadata );
+
+		return $metadata['sync_run_count'];
+	}
+
+	private function sync_error_message( $e ) {
+		if ( $e instanceof ApiError ) {
+			return $e->getMessage();
+		}
+
+		return 'sync failed';
 	}
 
 	private function list_files_recursive( $id, $options ) {
@@ -1122,6 +1175,19 @@ class RepositoryStore {
 		}
 
 		return $public;
+	}
+
+	private function webhook_subscribes_to_event( $events, $event ) {
+		foreach ( $events as $subscribed ) {
+			if ( '*' === $subscribed || $event === $subscribed ) {
+				return true;
+			}
+			if ( is_string( $subscribed ) && '*' === substr( $subscribed, -1 ) && 0 === strpos( $event, substr( $subscribed, 0, -1 ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private function deliver_webhook( $event, $payload, $webhook, $index ) {
@@ -1579,6 +1645,7 @@ class RepositoryStore {
 		$sha = $this->resolve_ref( $source_repo, $ref );
 		$this->copy_dir( $source_path . '/objects', $target_path . '/objects' );
 		$this->get_repo( $id )->set_branch_tip( $this->branch_ref( $ref, false ), $sha );
+		$metadata = $this->read_metadata( $id );
 		$metadata['updated_at'] = gmdate( 'c' );
 		$this->write_metadata( $id, $metadata );
 

@@ -213,7 +213,7 @@ grep -q 'ref policy rejected push' "$tmp_root/response.txt"
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$fork_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$api_repo_id\",\"ref\":\"main\"}}")" == "201" ]]
+	-d "{\"id\":\"$fork_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$api_repo_id\",\"ref\":\"main\"},\"webhooks\":[{\"id\":\"sync-health\",\"url\":\"http://127.0.0.1/health\",\"secret\":\"happy-path-webhook-secret\",\"events\":[\"repo.sync.*\"]}]}")" == "201" ]]
 
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
@@ -356,6 +356,12 @@ grep -q 'hello diff' "$tmp_root/diffed.txt"
 	-H 'Content-Type: application/json' \
 	-d '{"ref":"main"}')" == "202" ]]
 grep -q '"status":"synced"' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$fork_repo_id" -H "$fork_auth_header")" == "200" ]]
+[[ "$(json_value webhookDeliveries.0.event < "$tmp_root/response.txt")" == "repo.sync.succeeded" ]]
+[[ "$(json_value webhookDeliveries.0.statusCode < "$tmp_root/response.txt")" == "200" ]]
+[[ "$(json_value webhookDeliveries.1.event < "$tmp_root/response.txt")" == "repo.sync.started" ]]
+[[ "$(json_value webhookDeliveries.1.statusCode < "$tmp_root/response.txt")" == "200" ]]
 
 [[ "$(status_code "$base_url/api/repos/$fork_repo_id/files?path=docs/diffed.txt" -H "$fork_auth_header")" == "200" ]]
 grep -q 'hello diff' "$tmp_root/response.txt"
