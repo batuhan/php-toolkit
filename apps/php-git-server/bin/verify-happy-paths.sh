@@ -2273,6 +2273,22 @@ grep -q 'notes ref precondition failed' "$tmp_root/response.txt"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
+	-d '{"password":"secret"}')" == "400" ]]
+[[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "credential username is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"username":"git"}')" == "400" ]]
+[[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "credential password is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
 	-d '{"username":"git","password":"secret"}')" == "201" ]]
 git_credential_id="$(json_value id < "$tmp_root/response.txt")"
 git_credential_created_at="$(json_value created_at < "$tmp_root/response.txt")"

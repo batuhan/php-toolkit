@@ -1468,7 +1468,13 @@ class RepositoryStore {
 			return null;
 		}
 		if ( ! is_array( $credential ) ) {
-			throw new ApiError( 'credential body is required', 422 );
+			throw new ApiError( 'credential body is required', 400 );
+		}
+		if ( ! isset( $credential['username'] ) || ! is_string( $credential['username'] ) || '' === trim( $credential['username'] ) ) {
+			throw new ApiError( 'credential username is required', 400 );
+		}
+		if ( ! isset( $credential['password'] ) || ! is_string( $credential['password'] ) || '' === $credential['password'] ) {
+			throw new ApiError( 'credential password is required', 400 );
 		}
 		$name = $name ?: ( $credential['id'] ?? $this->new_git_credential_id() );
 		$existing = $metadata['credentials'][ $name ] ?? array();

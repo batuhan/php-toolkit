@@ -86,6 +86,43 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$this->assertArrayNotHasKey( 'error', $response['objects'][0] );
 	}
 
+	public function test_credentials_require_username_and_password() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+
+		try {
+			$store->credential( 'team/project', null, array( 'password' => 'secret' ) );
+			$this->fail( 'Expected credential creation without a username to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 400, $error->status_code );
+			$this->assertSame( 'credential username is required', $error->getMessage() );
+		}
+
+		try {
+			$store->credential( 'team/project', null, array( 'username' => 'git' ) );
+			$this->fail( 'Expected credential creation without a password to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 400, $error->status_code );
+			$this->assertSame( 'credential password is required', $error->getMessage() );
+		}
+
+		$credential = $store->credential(
+			'team/project',
+			null,
+			array(
+				'username' => 'git',
+				'password' => 'secret',
+			)
+		);
+
+		$this->assertMatchesRegularExpression( '/^ggc_[0-9a-f]{16}$/', $credential['id'] );
+		$this->assertArrayHasKey( 'created_at', $credential );
+		$this->assertArrayNotHasKey( 'username', $credential );
+		$this->assertArrayNotHasKey( 'password', $credential );
+		$this->assertArrayNotHasKey( 'token', $credential );
+	}
+
 	public function test_lfs_object_upload_rejects_oid_mismatch() {
 		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
 		$store = new RepositoryStore( $root );
