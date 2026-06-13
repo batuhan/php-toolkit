@@ -96,6 +96,115 @@ class Client {
 		return $scheme . '://t:' . rawurlencode( $token ) . '@' . $host . $port . $path . '/' . $this->repo_path_id( $repo_id ) . $suffix;
 	}
 
+	public static function parse_signature_header( $header ) {
+		$parts = array();
+		foreach ( explode( ',', (string) $header ) as $part ) {
+			$pair = explode( '=', trim( $part ), 2 );
+			if ( 2 !== count( $pair ) || '' === $pair[0] ) {
+				continue;
+			}
+			$parts[ $pair[0] ] = $pair[1];
+		}
+		if ( ! isset( $parts['t'], $parts['sha256'] ) || ! ctype_digit( (string) $parts['t'] ) || ! preg_match( '/^[0-9a-f]{64}$/i', (string) $parts['sha256'] ) ) {
+			return array(
+				'valid' => false,
+				'error' => 'Invalid signature header format',
+			);
+		}
+
+		return array(
+			'valid'     => true,
+			'timestamp' => (int) $parts['t'],
+			'sha256'    => strtolower( $parts['sha256'] ),
+		);
+	}
+
+	public static function parseSignatureHeader( $header ) {
+		return self::parse_signature_header( $header );
+	}
+
+	public static function validate_webhook_signature( $payload, $signature_header, $secret, $options = array() ) {
+		if ( ! is_string( $signature_header ) || '' === trim( $signature_header ) ) {
+			return array(
+				'valid' => false,
+				'error' => 'Missing or invalid X-Pierre-Signature header',
+			);
+		}
+		$parsed = self::parse_signature_header( $signature_header );
+		if ( empty( $parsed['valid'] ) ) {
+			return $parsed;
+		}
+
+		$now = $options['now'] ?? time();
+		$max_age = $options['max_age_seconds'] ?? $options['maxAgeSeconds'] ?? 300;
+		$timestamp = $parsed['timestamp'];
+		if ( $max_age > 0 && $timestamp < $now - $max_age ) {
+			return array(
+				'valid'    => false,
+				'error'    => 'Webhook timestamp too old (' . ( $now - $timestamp ) . ' seconds)',
+				'timestamp' => $timestamp,
+			);
+		}
+		if ( $max_age > 0 && $timestamp > $now + $max_age ) {
+			return array(
+				'valid'    => false,
+				'error'    => 'Webhook timestamp is in the future',
+				'timestamp' => $timestamp,
+			);
+		}
+
+		$payload = (string) $payload;
+		$expected = hash_hmac( 'sha256', $timestamp . '.' . $payload, (string) $secret );
+		if ( ! hash_equals( $expected, $parsed['sha256'] ) ) {
+			return array(
+				'valid'    => false,
+				'error'    => 'Invalid signature',
+				'timestamp' => $timestamp,
+			);
+		}
+
+		return array(
+			'valid'     => true,
+			'timestamp' => $timestamp,
+			'signature' => $parsed['sha256'],
+		);
+	}
+
+	public static function validateWebhookSignature( $payload, $signature_header, $secret, $options = array() ) {
+		return self::validate_webhook_signature( $payload, $signature_header, $secret, $options );
+	}
+
+	public static function validate_webhook( $payload, $headers, $secret, $options = array() ) {
+		$signature_header = self::header_value( $headers, 'x-pierre-signature' );
+		$result = self::validate_webhook_signature( $payload, $signature_header, $secret, $options );
+		$event_type = self::header_value( $headers, 'x-pierre-event' );
+		if ( $event_type ) {
+			$result['eventType'] = $event_type;
+			$result['event_type'] = $event_type;
+		}
+		if ( empty( $result['valid'] ) ) {
+			return $result;
+		}
+
+		$decoded = json_decode( (string) $payload, true );
+		if ( ! is_array( $decoded ) ) {
+			return array_merge(
+				$result,
+				array(
+					'valid' => false,
+					'error' => 'Invalid JSON payload',
+				)
+			);
+		}
+		$result['payload'] = $decoded;
+
+		return $result;
+	}
+
+	public static function validateWebhook( $payload, $headers, $secret, $options = array() ) {
+		return self::validate_webhook( $payload, $headers, $secret, $options );
+	}
+
 	private function request( $method, $path, $body, $token, $decode_json = true ) {
 		$url     = $this->base_url . $path;
 		$headers = array(
@@ -151,5 +260,23 @@ class Client {
 		}
 
 		return array_keys( $value ) !== range( 0, count( $value ) - 1 );
+	}
+
+	private static function header_value( $headers, $name ) {
+		if ( ! is_array( $headers ) ) {
+			return null;
+		}
+		foreach ( $headers as $key => $value ) {
+			if ( strtolower( (string) $key ) !== strtolower( $name ) ) {
+				continue;
+			}
+			if ( is_array( $value ) ) {
+				return (string) reset( $value );
+			}
+
+			return (string) $value;
+		}
+
+		return null;
 	}
 }

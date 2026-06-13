@@ -388,6 +388,47 @@ $client = new Client(
 		'baseUrl' => getenv( 'PHP_GIT_SERVER_SDK_BASE' ),
 	)
 );
+$webhook_secret = 'happy-path-webhook-secret';
+$webhook_now = 1700000000;
+$webhook_payload = json_encode(
+	array(
+		'repository' => array(
+			'id'  => getenv( 'PHP_GIT_SERVER_SDK_REPO' ),
+			'url' => getenv( 'PHP_GIT_SERVER_SDK_REPO' ),
+		),
+		'ref'       => 'refs/heads/main',
+		'before'    => str_repeat( '0', 40 ),
+		'after'     => str_repeat( '1', 40 ),
+		'pushed_at' => '2026-06-13T00:00:00Z',
+	)
+);
+$webhook_signature = hash_hmac( 'sha256', $webhook_now . '.' . $webhook_payload, $webhook_secret );
+$webhook_headers = array(
+	'X-Pierre-Event'     => 'push',
+	'X-Pierre-Signature' => 't=' . $webhook_now . ',sha256=' . $webhook_signature,
+);
+$webhook = Client::validateWebhook( $webhook_payload, $webhook_headers, $webhook_secret, array( 'now' => $webhook_now ) );
+$assert( ( $webhook['valid'] ?? false ) === true, 'SDK webhook validation rejected a valid payload' );
+$assert( ( $webhook['eventType'] ?? '' ) === 'push', 'SDK webhook validation did not expose event type' );
+$assert( ( $webhook['payload']['ref'] ?? '' ) === 'refs/heads/main', 'SDK webhook validation did not decode payload' );
+$signature_only = Client::validateWebhookSignature( $webhook_payload, $webhook_headers['X-Pierre-Signature'], $webhook_secret, array( 'now' => $webhook_now ) );
+$assert( ( $signature_only['valid'] ?? false ) === true, 'SDK webhook signature-only validation failed' );
+$parsed_signature = Client::parseSignatureHeader( $webhook_headers['X-Pierre-Signature'] );
+$assert( ( $parsed_signature['timestamp'] ?? 0 ) === $webhook_now, 'SDK webhook signature parser returned wrong timestamp' );
+$expired = Client::validateWebhookSignature( $webhook_payload, $webhook_headers['X-Pierre-Signature'], $webhook_secret, array( 'now' => $webhook_now + 301 ) );
+$assert( ( $expired['valid'] ?? true ) === false && str_contains( $expired['error'] ?? '', 'too old' ), 'SDK webhook validation did not reject an old timestamp' );
+$bad_signature = Client::validateWebhookSignature( $webhook_payload, 't=' . $webhook_now . ',sha256=' . str_repeat( '0', 64 ), $webhook_secret, array( 'now' => $webhook_now ) );
+$assert( ( $bad_signature['valid'] ?? true ) === false && ( $bad_signature['error'] ?? '' ) === 'Invalid signature', 'SDK webhook validation did not reject a bad signature' );
+$bad_json_payload = '{';
+$bad_json_headers = array(
+	'X-Pierre-Event'     => 'push',
+	'X-Pierre-Signature' => 't=' . $webhook_now . ',sha256=' . hash_hmac( 'sha256', $webhook_now . '.' . $bad_json_payload, $webhook_secret ),
+);
+$bad_json = Client::validateWebhook( $bad_json_payload, $bad_json_headers, $webhook_secret, array( 'now' => $webhook_now ) );
+$assert( ( $bad_json['valid'] ?? true ) === false && ( $bad_json['error'] ?? '' ) === 'Invalid JSON payload', 'SDK webhook validation did not reject invalid JSON' );
+$missing_signature = Client::validateWebhook( $webhook_payload, array( 'X-Pierre-Event' => 'push' ), $webhook_secret, array( 'now' => $webhook_now ) );
+$assert( ( $missing_signature['valid'] ?? true ) === false && str_contains( $missing_signature['error'] ?? '', 'Missing' ), 'SDK webhook validation did not reject a missing signature' );
+
 $repo = $client->find_one( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_REPO' ) ) );
 $assert( null !== $repo, 'SDK find_one did not return repository' );
 $assert( str_contains( $repo->get_import_remote_url(), '+import.git' ), 'SDK import URL missing namespace suffix' );
