@@ -678,11 +678,20 @@ grep -q 'feature' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commit?ref=$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q "$commit_sha" "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/diff?head=$commit_sha" -H "$auth_header")" == "200" ]]
-grep -q "$commit_sha" "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/diff?sha=$commit_sha" -H "$auth_header")" == "200" ]]
+[[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(json_value stats.files < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(json_value stats.additions < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(json_value files.0.path < "$tmp_root/response.txt")" == "docs/hello.txt" ]]
+[[ "$(json_value files.0.state < "$tmp_root/response.txt")" == "A" ]]
+json_value files.0.raw < "$tmp_root/response.txt" | grep -q 'diff --git a/docs/hello.txt b/docs/hello.txt'
+[[ "$(json_value filtered_files < "$tmp_root/response.txt")" == "[]" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/diff?head=main&base=feature" -H "$auth_header")" == "200" ]]
-grep -q '"files"' "$tmp_root/response.txt"
+[[ "$(json_value branch < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(json_value base < "$tmp_root/response.txt")" == "feature" ]]
+[[ "$(json_value stats.files < "$tmp_root/response.txt")" == "0" ]]
+[[ "$(json_value filtered_files < "$tmp_root/response.txt")" == "[]" ]]
 
 blob_data="$(printf 'packed api' | base64 | tr -d '\n')"
 pack_body="$(printf '%s\n%s\n' \
@@ -714,8 +723,10 @@ if grep -q "$commit_sha" "$tmp_root/response.txt"; then
 fi
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/diff?head=$multi_path_diff_sha&path=docs/filter-a.txt&path=docs/filter-b.txt" -H "$auth_header")" == "200" ]]
+[[ "$(json_value stats.files < "$tmp_root/response.txt")" == "2" ]]
 [[ "$(json_value files.0.path < "$tmp_root/response.txt")" == "docs/filter-a.txt" ]]
 [[ "$(json_value files.1.path < "$tmp_root/response.txt")" == "docs/filter-b.txt" ]]
+[[ "$(json_value files.0.state < "$tmp_root/response.txt")" == "A" ]]
 if grep -q 'filter-c.txt' "$tmp_root/response.txt"; then
 	echo "repeated diff path filter included an unrequested file" >&2
 	exit 1
@@ -900,8 +911,12 @@ $assert(
 	),
 	'SDK commit diff did not include docs/sdk-diff.txt'
 );
+$assert( (int) ( $commit_diff['stats']['files'] ?? 0 ) === 1, 'SDK commit diff did not include stats' );
+$assert( ( $commit_diff['files'][0]['state'] ?? '' ) === 'A', 'SDK commit diff returned the wrong file state' );
+$assert( str_contains( $commit_diff['files'][0]['raw'] ?? '', 'diff --git a/docs/sdk-diff.txt b/docs/sdk-diff.txt' ), 'SDK commit diff omitted raw diff content' );
 $branch_diff = $repo->get_branch_diff( 'main', 'feature' );
 $assert( ! empty( $branch_diff['files'] ?? array() ), 'SDK branch diff returned no files' );
+$assert( isset( $branch_diff['stats']['files'] ), 'SDK branch diff did not include stats' );
 
 $repo->create_branch( array( 'targetBranch' => 'sdk-restore', 'baseRef' => 'main' ) );
 $restored = $repo->restore_commit(

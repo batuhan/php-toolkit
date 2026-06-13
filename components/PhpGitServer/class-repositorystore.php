@@ -607,23 +607,25 @@ class RepositoryStore {
 				);
 			}
 
-			return array(
+			$response = array(
 				'base'  => $base_sha,
 				'head'  => $head_sha,
 				'files' => $files,
 			);
+			return $this->diff_response_from_entries( $repo, $head, $head_sha, $base, $base_sha, $files, $response, $options );
 		}
 		$diff = $repo->diff_commits( $head_sha, $base_sha, '/' );
 		if ( $this->has_path_filters( $paths ) ) {
 			$diff = $this->filter_diff_tree_by_paths( $diff, $paths );
 		}
 
-		return array(
+		$response = array(
 			'base'  => $base_sha,
 			'head'  => $head_sha,
 			'diff'  => $this->serialize_diff_tree( $diff ),
 			'files' => $this->flatten_diff_tree( $diff ),
 		);
+		return $this->diff_response_from_entries( $repo, $head, $head_sha, $base, $base_sha, $response['files'], $response, $options );
 	}
 
 	private function first_parent_history( GitRepository $repo, $commit_sha ) {
@@ -635,6 +637,142 @@ class RepositoryStore {
 		}
 
 		return array_reverse( $history );
+	}
+
+	private function diff_response_from_entries( GitRepository $repo, $head_ref, $head_sha, $base_ref, $base_sha, $entries, $response, $options ) {
+		$files = array();
+		$stats = array(
+			'files'     => 0,
+			'additions' => 0,
+			'deletions' => 0,
+			'changes'   => 0,
+		);
+		foreach ( $entries as $entry ) {
+			$path = $entry['path'] ?? null;
+			if ( ! $path || 'tree' === ( $entry['type'] ?? null ) ) {
+				continue;
+			}
+			$file = $this->diff_file_response( $repo, $path, $head_sha, $base_sha, $entry );
+			$files[] = $file;
+			++$stats['files'];
+			$stats['additions'] += $file['additions'];
+			$stats['deletions'] += $file['deletions'];
+		}
+		$stats['changes'] = $stats['additions'] + $stats['deletions'];
+
+		return array_merge(
+			$response,
+			array(
+				'sha'            => $head_sha,
+				'branch'         => $options['branch'] ?? $options['head'] ?? $head_ref,
+				'base'           => $base_ref ?? $base_sha,
+				'base_sha'       => $base_sha,
+				'baseSha'        => $base_sha,
+				'stats'          => $stats,
+				'files'          => $files,
+				'filtered_files' => array(),
+				'filteredFiles'  => array(),
+			)
+		);
+	}
+
+	private function diff_file_response( GitRepository $repo, $path, $head_sha, $base_sha, $entry ) {
+		$current = $this->blob_contents_at_commit( $repo, $path, $head_sha );
+		$previous = Commit::is_null_hash( $base_sha ) ? null : $this->blob_contents_at_commit( $repo, $path, $base_sha );
+		if ( null === $previous ) {
+			$state = 'A';
+		} elseif ( null === $current ) {
+			$state = 'D';
+		} else {
+			$state = 'M';
+		}
+		$additions = null === $current ? 0 : $this->diff_line_count( $current );
+		$deletions = null === $previous ? 0 : $this->diff_line_count( $previous );
+		if ( 'M' === $state && isset( $entry['status'] ) && 'modified' !== $entry['status'] ) {
+			$state = strtoupper( substr( $entry['status'], 0, 1 ) );
+		}
+		$content = $current ?? $previous ?? '';
+
+		return array(
+			'path'      => $path,
+			'state'     => $state,
+			'status'    => $entry['status'] ?? ( 'A' === $state ? 'added' : ( 'D' === $state ? 'deleted' : 'modified' ) ),
+			'raw'       => $this->raw_unified_diff_for_file( $path, $previous, $current, $state ),
+			'bytes'     => strlen( $content ),
+			'is_eof'    => '' === $content || "\n" === substr( $content, -1 ),
+			'isEof'     => '' === $content || "\n" === substr( $content, -1 ),
+			'additions' => $additions,
+			'deletions' => $deletions,
+			'sha'       => $entry['sha'] ?? $this->path_oid_at_commit( $repo, $path, $head_sha ),
+			'mode'      => $entry['mode'] ?? null,
+		);
+	}
+
+	private function blob_contents_at_commit( GitRepository $repo, $path, $sha ) {
+		try {
+			if ( Commit::is_null_hash( $sha ) || ! $repo->has_object( $sha ) ) {
+				return null;
+			}
+			$oid = $repo->find_hash_by_path( $path, $sha );
+			$object = $repo->read_object( $oid );
+			if ( 'blob' !== $object->get_object_type_name() ) {
+				return null;
+			}
+
+			return $object->consume_all();
+		} catch ( GitException $e ) {
+			unset( $e );
+
+			return null;
+		}
+	}
+
+	private function diff_line_count( $content ) {
+		if ( '' === $content ) {
+			return 0;
+		}
+		$lines = preg_split( "/\r\n|\n|\r/", $content );
+		if ( '' === end( $lines ) ) {
+			array_pop( $lines );
+		}
+
+		return count( $lines );
+	}
+
+	private function raw_unified_diff_for_file( $path, $previous, $current, $state ) {
+		$old_lines = $this->diff_lines( $previous ?? '' );
+		$new_lines = $this->diff_lines( $current ?? '' );
+		$old_path = 'A' === $state ? '/dev/null' : 'a/' . $path;
+		$new_path = 'D' === $state ? '/dev/null' : 'b/' . $path;
+		$raw = "diff --git a/" . $path . " b/" . $path . "\n";
+		if ( 'A' === $state ) {
+			$raw .= "new file mode 100644\n";
+		} elseif ( 'D' === $state ) {
+			$raw .= "deleted file mode 100644\n";
+		}
+		$raw .= "--- " . $old_path . "\n";
+		$raw .= "+++ " . $new_path . "\n";
+		$raw .= '@@ -1,' . count( $old_lines ) . ' +1,' . count( $new_lines ) . " @@\n";
+		foreach ( $old_lines as $line ) {
+			$raw .= '-' . $line . "\n";
+		}
+		foreach ( $new_lines as $line ) {
+			$raw .= '+' . $line . "\n";
+		}
+
+		return $raw;
+	}
+
+	private function diff_lines( $content ) {
+		if ( '' === $content ) {
+			return array();
+		}
+		$lines = preg_split( "/\r\n|\n|\r/", $content );
+		if ( '' === end( $lines ) ) {
+			array_pop( $lines );
+		}
+
+		return $lines;
 	}
 
 	private function file_lines_at_commit( GitRepository $repo, $path, $commit_sha ) {

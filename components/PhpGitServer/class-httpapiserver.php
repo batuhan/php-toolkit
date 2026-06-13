@@ -221,12 +221,12 @@ class HttpApiServer {
 		}
 		if ( 'GET' === $method && 'diff' === $resource ) {
 			$this->authenticate( $request, $repo, 'git:read' );
-			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['sha'] ?? null, $query['base'] ?? null, $query ) );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['sha'] ?? null, $query['base'] ?? $query['baseSha'] ?? $query['base_sha'] ?? null, $query ) );
 			return;
 		}
 		if ( 'GET' === $method && 'commits' === $resource && isset( $parts[0], $parts[1] ) && 'diff' === $parts[1] ) {
 			$this->authenticate( $request, $repo, 'git:read' );
-			$this->json( $response, 200, $this->store->get_commit_diff( $repo, rawurldecode( $parts[0] ), $query['base'] ?? null, $query ) );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, rawurldecode( $parts[0] ), $query['base'] ?? $query['baseSha'] ?? $query['base_sha'] ?? null, $query ) );
 			return;
 		}
 		if ( 'GET' === $method && 'commits' === $resource && isset( $parts[0] ) && 'branch-diff' === $parts[0] ) {
@@ -236,7 +236,7 @@ class HttpApiServer {
 		}
 		if ( 'GET' === $method && 'commits' === $resource && isset( $query['head'] ) ) {
 			$this->authenticate( $request, $repo, 'git:read' );
-			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'], $query['base'] ?? null, $query ) );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'], $query['base'] ?? $query['baseSha'] ?? $query['base_sha'] ?? null, $query ) );
 			return;
 		}
 		if ( 'GET' === $method && 'commits' === $resource && empty( $parts ) ) {
