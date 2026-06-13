@@ -194,6 +194,7 @@ done
 
 admin_cookie="$tmp_root/admin-cookie.txt"
 admin_headers="$tmp_root/admin-headers.txt"
+git_headers="$tmp_root/git-headers.txt"
 problem_headers="$tmp_root/problem-headers.txt"
 [[ "$(status_code "$base_url/administrator")" == "404" ]]
 grep -q 'not_found' "$tmp_root/response.txt"
@@ -297,8 +298,20 @@ grep -q 'missing_auth' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/not-allowed/repo/info/refs?service=git-upload-pack" -u "auth:$key")" == "403" ]]
 grep -q 'repo_not_allowed_by_key_pattern' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/$repo_id/info/refs?service=git-receive-pack" -u "auth:$key")" == "200" ]]
-grep -q 'service=git-receive-pack' "$tmp_root/response.txt"
+: > "$git_headers"
+[[ "$(status_code "$base_url/$repo_id/info/refs?service=git-upload-pack" -D "$git_headers" -u "auth:$key")" == "200" ]]
+grep -qi '^Content-Type: application/x-git-upload-pack-advertisement' "$git_headers"
+grep -qi '^Cache-Control: no-cache' "$git_headers"
+grep -qi '^Git-Protocol: version=2' "$git_headers"
+grep -aq '^001e# service=git-upload-pack' "$tmp_root/response.txt"
+grep -aq '000eversion 2' "$tmp_root/response.txt"
+
+: > "$git_headers"
+[[ "$(status_code "$base_url/$repo_id/info/refs?service=git-receive-pack" -D "$git_headers" -u "auth:$key")" == "200" ]]
+grep -qi '^Content-Type: application/x-git-receive-pack-advertisement' "$git_headers"
+grep -qi '^Cache-Control: no-cache' "$git_headers"
+grep -qi '^Git-Protocol: version=2' "$git_headers"
+grep -aq '^001f# service=git-receive-pack' "$tmp_root/response.txt"
 
 push_repo="$tmp_root/source"
 clone_repo="$tmp_root/clone"
