@@ -6,6 +6,7 @@ use Exception;
 use WordPress\Git\GitEndpoint;
 use WordPress\HttpServer\IncomingRequest;
 use WordPress\HttpServer\Response\ResponseWriteStream;
+use WordPress\HttpServer\StatusCode;
 
 class HttpApiServer {
 	private $store;
@@ -23,6 +24,7 @@ class HttpApiServer {
 	}
 
 	public function handle_request( IncomingRequest $request, ResponseWriteStream $response ) {
+		$path = '';
 		try {
 			$url  = $request->get_parsed_url();
 			$path = $url->pathname;
@@ -36,11 +38,11 @@ class HttpApiServer {
 			}
 			$this->handle_api_request( $request, $response );
 		} catch ( ApiError $e ) {
-			$this->json( $response, $e->status_code, array( 'error' => $e->getMessage() ) );
+			$this->problem( $response, $e->status_code, $e->getMessage(), $path, $e->payload );
 		} catch ( PhpGitServerException $e ) {
-			$this->json( $response, 401, array( 'error' => $e->getMessage() ) );
+			$this->problem( $response, 401, $e->getMessage(), $path );
 		} catch ( Exception $e ) {
-			$this->json( $response, 500, array( 'error' => $e->getMessage() ) );
+			$this->problem( $response, 500, $e->getMessage(), $path );
 		}
 	}
 
@@ -696,12 +698,12 @@ class HttpApiServer {
 	}
 
 	private function send_precondition_failed( ResponseWriteStream $response, $file, $headers_only ) {
-		$body = json_encode( array( 'error' => 'precondition failed' ) );
+		$body = json_encode( $this->problem_payload( 412, 'precondition failed' ) );
 		$response->send_http_code( 412 );
 		$response->send_header( 'Accept-Ranges', 'bytes' );
 		$response->send_header( 'ETag', $file['etag'] );
 		$response->send_header( 'Last-Modified', $file['lastModified'] );
-		$response->send_header( 'Content-Type', 'application/json' );
+		$response->send_header( 'Content-Type', 'application/problem+json' );
 		$response->send_header( 'Content-Length', $headers_only ? 0 : strlen( $body ) );
 		if ( ! $headers_only ) {
 			$response->append_bytes( $body );
@@ -710,13 +712,13 @@ class HttpApiServer {
 	}
 
 	private function send_range_not_satisfiable( ResponseWriteStream $response, $file, $size, $headers_only ) {
-		$body = json_encode( array( 'error' => 'range not satisfiable' ) );
+		$body = json_encode( $this->problem_payload( 416, 'range not satisfiable' ) );
 		$response->send_http_code( 416 );
 		$response->send_header( 'Accept-Ranges', 'bytes' );
 		$response->send_header( 'Content-Range', 'bytes */' . $size );
 		$response->send_header( 'ETag', $file['etag'] );
 		$response->send_header( 'Last-Modified', $file['lastModified'] );
-		$response->send_header( 'Content-Type', 'application/json' );
+		$response->send_header( 'Content-Type', 'application/problem+json' );
 		$response->send_header( 'Content-Length', $headers_only ? 0 : strlen( $body ) );
 		if ( ! $headers_only ) {
 			$response->append_bytes( $body );
@@ -838,6 +840,33 @@ class HttpApiServer {
 		$response->send_header( 'Content-Length', strlen( $body ) );
 		$response->append_bytes( $body );
 		$response->close_writing();
+	}
+
+	private function problem( ResponseWriteStream $response, $status, $detail, $instance = null, $extra = array() ) {
+		$body = json_encode( $this->problem_payload( $status, $detail, $instance, $extra ) );
+		$response->send_http_code( $status );
+		$response->send_header( 'Content-Type', 'application/problem+json' );
+		$response->send_header( 'Content-Length', strlen( $body ) );
+		$response->append_bytes( $body );
+		$response->close_writing();
+	}
+
+	private function problem_payload( $status, $detail, $instance = null, $extra = array() ) {
+		$payload = array_merge(
+			is_array( $extra ) ? $extra : array(),
+			array(
+				'type'   => 'about:blank',
+				'title'  => StatusCode::text( (int) $status ),
+				'status' => (int) $status,
+				'detail' => (string) $detail,
+				'error'  => (string) $detail,
+			)
+		);
+		if ( null !== $instance && '' !== $instance ) {
+			$payload['instance'] = $instance;
+		}
+
+		return $payload;
 	}
 
 	private function is_git_request( $path ) {

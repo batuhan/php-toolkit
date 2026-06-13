@@ -87,6 +87,7 @@ done
 
 admin_cookie="$tmp_root/admin-cookie.txt"
 admin_headers="$tmp_root/admin-headers.txt"
+problem_headers="$tmp_root/problem-headers.txt"
 [[ "$(status_code "$base_url/administrator")" == "404" ]]
 grep -q 'not_found' "$tmp_root/response.txt"
 [[ "$(curl -sS -D "$admin_headers" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin")" == "200" ]]
@@ -108,8 +109,14 @@ admin_csrf="$(html_attr_value _csrf < "$tmp_root/response.txt")"
 grep -q 'admin_csrf_invalid' "$tmp_root/response.txt"
 [[ "$(curl -sS -D "$admin_headers" -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin/tokens" -X POST --data-urlencode "_csrf=$admin_csrf" --data-urlencode 'label=admin verifier' --data-urlencode 'repo_pattern=e2e/*' --data-urlencode 'scopes=git:read' --data-urlencode 'ttl_hours=1')" == "303" ]]
 grep -qi 'Location: /admin' "$admin_headers"
-[[ "$(status_code "$base_url/api/repos" -b "$admin_cookie")" == "401" ]]
-grep -q 'missing token' "$tmp_root/response.txt"
+: > "$tmp_root/response.txt"
+[[ "$(curl -sS -D "$problem_headers" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/api/repos" -b "$admin_cookie")" == "401" ]]
+grep -qi '^Content-Type: application/problem+json' "$problem_headers"
+[[ "$(json_value type < "$tmp_root/response.txt")" == "about:blank" ]]
+[[ "$(json_value title < "$tmp_root/response.txt")" == "Unauthorized" ]]
+[[ "$(json_value status < "$tmp_root/response.txt")" == "401" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "missing token" ]]
+[[ "$(json_value error < "$tmp_root/response.txt")" == "missing token" ]]
 
 key="$(
 	dc exec -T app php -r '
