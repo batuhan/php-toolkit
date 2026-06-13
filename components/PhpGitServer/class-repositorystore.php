@@ -959,17 +959,27 @@ class RepositoryStore {
 		return array( 'deleted' => true );
 	}
 
-	public function credential( $id, $name, $credential = null ) {
+	public function credential( $id, $name = null, $credential = null ) {
 		$metadata = $this->read_metadata( $id );
 		if ( null === $credential ) {
 			unset( $metadata['credentials'][ $name ] );
 			$this->write_metadata( $id, $metadata );
-			return array( 'deleted' => true );
+			return null;
 		}
+		if ( ! is_array( $credential ) ) {
+			throw new ApiError( 'credential body is required', 422 );
+		}
+		$name = $name ?: ( $credential['id'] ?? $this->new_git_credential_id() );
+		$existing = $metadata['credentials'][ $name ] ?? array();
+		if ( isset( $credential['password'] ) && ! isset( $credential['token'] ) ) {
+			$credential['token'] = $credential['password'];
+		}
+		$credential['id']         = $name;
+		$credential['created_at'] = $existing['created_at'] ?? gmdate( 'Y-m-d\TH:i:s\Z' );
 		$metadata['credentials'][ $name ] = $credential;
 		$this->write_metadata( $id, $metadata );
 
-		return array( 'name' => $name );
+		return $this->public_credential( $credential );
 	}
 
 	public function pull_upstream( $id, $options = array() ) {
@@ -1871,7 +1881,7 @@ class RepositoryStore {
 				$url = 'https://' . $host . '/' . rawurlencode( $base_repo['owner'] ) . '/' . rawurlencode( $base_repo['name'] ) . '.git';
 			}
 		}
-		$credentials = $metadata['credentials']['default'] ?? null;
+		$credentials = $metadata['credentials']['default'] ?? ( is_array( $metadata['credentials'] ?? null ) ? reset( $metadata['credentials'] ) : null );
 		if ( $url && is_array( $credentials ) && ! empty( $credentials['token'] ) ) {
 			$parts = parse_url( $url );
 			if ( is_array( $parts ) && isset( $parts['scheme'], $parts['host'] ) ) {
@@ -1884,6 +1894,17 @@ class RepositoryStore {
 		}
 
 		return $url;
+	}
+
+	private function new_git_credential_id() {
+		return 'ggc_' . bin2hex( random_bytes( 8 ) );
+	}
+
+	private function public_credential( $credential ) {
+		return array(
+			'id'         => $credential['id'],
+			'created_at' => $credential['created_at'],
+		);
 	}
 
 	private function copy_dir( $source, $target ) {

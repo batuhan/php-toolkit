@@ -792,12 +792,28 @@ grep -q 'reviewed' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q 'reviewed' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials/test" \
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials" \
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
-	-d '{"type":"token","token":"secret"}')" == "200" ]]
-grep -q '"name":"test"' "$tmp_root/response.txt"
+	-d '{"username":"git","password":"secret"}')" == "201" ]]
+git_credential_id="$(json_value id < "$tmp_root/response.txt")"
+git_credential_created_at="$(json_value created_at < "$tmp_root/response.txt")"
+[[ "$git_credential_id" =~ ^ggc_[0-9a-f]{16}$ ]]
+[[ -n "$git_credential_created_at" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials/$git_credential_id" \
+	-X PUT \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"username":"git","password":"rotated-secret"}')" == "200" ]]
+[[ "$(json_value id < "$tmp_root/response.txt")" == "$git_credential_id" ]]
+[[ "$(json_value created_at < "$tmp_root/response.txt")" == "$git_credential_created_at" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials/$git_credential_id" \
+	-X DELETE \
+	-H "$auth_header")" == "204" ]]
+[[ ! -s "$tmp_root/response.txt" ]]
 
 lfs_body='hello lfs object'
 lfs_oid="$(printf '%s' "$lfs_body" | sha256sum | awk '{print $1}')"

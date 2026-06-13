@@ -382,12 +382,28 @@ class HttpApiServer {
 	private function handle_credentials( IncomingRequest $request, ResponseWriteStream $response, $repo, $parts, $body ) {
 		$method = strtoupper( $request->method );
 		$this->authenticate( $request, $repo, 'repo:write' );
-		$name = rawurldecode( $parts[0] ?? ( $body['id'] ?? $body['name'] ?? 'default' ) );
+		$name = isset( $parts[0] ) ? rawurldecode( $parts[0] ) : ( $body['id'] ?? $body['name'] ?? null );
 		if ( 'DELETE' === $method ) {
-			$this->json( $response, 200, $this->store->credential( $repo, $name, null ) );
+			if ( ! $name ) {
+				throw new ApiError( 'credential id is required', 422 );
+			}
+			$this->store->credential( $repo, $name, null );
+			$response->send_http_code( 204 );
+			$response->close_writing();
 			return;
 		}
-		$this->json( $response, 200, $this->store->credential( $repo, $name, $body ) );
+		if ( 'POST' === $method ) {
+			$this->json( $response, 201, $this->store->credential( $repo, $name, $body ) );
+			return;
+		}
+		if ( 'PUT' === $method || 'PATCH' === $method ) {
+			if ( ! $name ) {
+				throw new ApiError( 'credential id is required', 422 );
+			}
+			$this->json( $response, 200, $this->store->credential( $repo, $name, $body ) );
+			return;
+		}
+		throw new ApiError( 'not found', 404 );
 	}
 
 	private function handle_git_request( IncomingRequest $request, ResponseWriteStream $response ) {
