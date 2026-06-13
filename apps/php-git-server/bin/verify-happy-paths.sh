@@ -447,8 +447,29 @@ file_last_modified="$(awk 'tolower($0) ~ /^last-modified:/ { sub(/\r$/, ""); sub
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H "If-Modified-Since: $file_last_modified")" == "304" ]]
 [[ ! -s "$tmp_root/response.txt" ]]
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H "If-Match: $file_etag")" == "200" ]]
+grep -q 'hello api' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'If-Match: "not-current"')" == "412" ]]
+grep -q 'precondition failed' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'If-Unmodified-Since: Sat, 01 Jan 2000 00:00:00 GMT')" == "412" ]]
+grep -q 'precondition failed' "$tmp_root/response.txt"
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
 [[ "$(cat "$tmp_root/response.txt")" == "hello" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=0-4' -H "If-Range: $file_etag")" == "206" ]]
+[[ "$(cat "$tmp_root/response.txt")" == "hello" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=0-4' -H 'If-Range: "not-current"')" == "200" ]]
+grep -q 'hello api' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=999-1000')" == "416" ]]
+grep -q 'range not satisfiable' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/head-file?path=docs/hello.txt" -I -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
+grep -qi 'content-range: bytes 0-4/' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/files" -H "$auth_header")" == "200" ]]
 grep -q 'docs' "$tmp_root/response.txt"

@@ -285,16 +285,7 @@ class HttpApiServer {
 			return;
 		}
 		if ( ( 'head-file' === $resource || 'files' === $resource ) && 'HEAD' === $method && isset( $query['path'] ) ) {
-			$file = $this->store->head_file( $repo, $query['path'], $query );
-			if ( $this->send_not_modified_if_fresh( $request, $response, $file ) ) {
-				return;
-			}
-			$response->send_http_code( 200 );
-			$response->send_header( 'Accept-Ranges', 'bytes' );
-			$response->send_header( 'ETag', $file['etag'] );
-			$response->send_header( 'Content-Length', $file['size'] );
-			$response->send_header( 'Last-Modified', $file['lastModified'] );
-			$response->close_writing();
+			$this->stream_file( $request, $response, $repo, $query['path'], $query, true );
 			return;
 		}
 		if ( 'files' === $resource && 'GET' === $method && empty( $parts ) && isset( $query['path'] ) ) {
@@ -579,20 +570,31 @@ class HttpApiServer {
 		$content_start = 0;
 		$content_end   = strlen( $content ) - 1;
 		$status        = 200;
+		if ( $this->send_precondition_failed_if_stale( $request, $response, $file, $headers_only ) ) {
+			return;
+		}
 		if ( $this->send_not_modified_if_fresh( $request, $response, $file ) ) {
 			return;
 		}
 		$range         = $request->get_header( 'range' );
-		if ( is_string( $range ) && preg_match( '/^bytes=(\d*)-(\d*)$/', $range, $matches ) ) {
+		if ( is_string( $range ) && $this->if_range_allows_range( $request, $file ) && preg_match( '/^bytes=(\d*)-(\d*)$/', $range, $matches ) ) {
 			$start = '' === $matches[1] ? null : (int) $matches[1];
 			$end   = '' === $matches[2] ? null : (int) $matches[2];
 			if ( null === $start && null !== $end ) {
+				if ( 0 >= $end ) {
+					$this->send_range_not_satisfiable( $response, $file, strlen( $content ), $headers_only );
+					return;
+				}
 				$start = max( 0, strlen( $content ) - $end );
 				$end   = strlen( $content ) - 1;
 			}
 			if ( null !== $start ) {
 				$content_start = $start;
 				$content_end   = null === $end ? strlen( $content ) - 1 : min( $end, strlen( $content ) - 1 );
+				if ( $content_start > $content_end || $content_start >= strlen( $content ) ) {
+					$this->send_range_not_satisfiable( $response, $file, strlen( $content ), $headers_only );
+					return;
+				}
 				$status        = 206;
 			}
 		}
@@ -611,6 +613,25 @@ class HttpApiServer {
 			$response->append_bytes( $body );
 		}
 		$response->close_writing();
+	}
+
+	private function send_precondition_failed_if_stale( IncomingRequest $request, ResponseWriteStream $response, $file, $headers_only ) {
+		$if_match = $request->get_header( 'if-match' );
+		if ( null !== $if_match && ! $this->etag_matches( $if_match, $file['etag'] ?? null ) ) {
+			$this->send_precondition_failed( $response, $file, $headers_only );
+			return true;
+		}
+		$if_unmodified_since = $request->get_header( 'if-unmodified-since' );
+		if ( $if_unmodified_since && ! empty( $file['lastModified'] ) ) {
+			$since = strtotime( $if_unmodified_since );
+			$last  = strtotime( $file['lastModified'] );
+			if ( false !== $since && false !== $last && $last > $since ) {
+				$this->send_precondition_failed( $response, $file, $headers_only );
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private function send_not_modified_if_fresh( IncomingRequest $request, ResponseWriteStream $response, $file ) {
@@ -649,11 +670,57 @@ class HttpApiServer {
 		return false;
 	}
 
+	private function if_range_allows_range( IncomingRequest $request, $file ) {
+		$if_range = $request->get_header( 'if-range' );
+		if ( ! is_string( $if_range ) || '' === trim( $if_range ) ) {
+			return true;
+		}
+		if ( $this->etag_matches( $if_range, $file['etag'] ?? null ) ) {
+			return true;
+		}
+		if ( empty( $file['lastModified'] ) ) {
+			return false;
+		}
+		$range_time = strtotime( $if_range );
+		$last       = strtotime( $file['lastModified'] );
+
+		return false !== $range_time && false !== $last && $last <= $range_time;
+	}
+
 	private function send_not_modified( ResponseWriteStream $response, $file ) {
 		$response->send_http_code( 304 );
 		$response->send_header( 'Accept-Ranges', 'bytes' );
 		$response->send_header( 'ETag', $file['etag'] );
 		$response->send_header( 'Last-Modified', $file['lastModified'] );
+		$response->close_writing();
+	}
+
+	private function send_precondition_failed( ResponseWriteStream $response, $file, $headers_only ) {
+		$body = json_encode( array( 'error' => 'precondition failed' ) );
+		$response->send_http_code( 412 );
+		$response->send_header( 'Accept-Ranges', 'bytes' );
+		$response->send_header( 'ETag', $file['etag'] );
+		$response->send_header( 'Last-Modified', $file['lastModified'] );
+		$response->send_header( 'Content-Type', 'application/json' );
+		$response->send_header( 'Content-Length', $headers_only ? 0 : strlen( $body ) );
+		if ( ! $headers_only ) {
+			$response->append_bytes( $body );
+		}
+		$response->close_writing();
+	}
+
+	private function send_range_not_satisfiable( ResponseWriteStream $response, $file, $size, $headers_only ) {
+		$body = json_encode( array( 'error' => 'range not satisfiable' ) );
+		$response->send_http_code( 416 );
+		$response->send_header( 'Accept-Ranges', 'bytes' );
+		$response->send_header( 'Content-Range', 'bytes */' . $size );
+		$response->send_header( 'ETag', $file['etag'] );
+		$response->send_header( 'Last-Modified', $file['lastModified'] );
+		$response->send_header( 'Content-Type', 'application/json' );
+		$response->send_header( 'Content-Length', $headers_only ? 0 : strlen( $body ) );
+		if ( ! $headers_only ) {
+			$response->append_bytes( $body );
+		}
 		$response->close_writing();
 	}
 
