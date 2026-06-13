@@ -77,7 +77,23 @@ class RemoteRepository {
 	}
 
 	public function create_branch( $options ) {
-		return $this->client->request_repo( $this->id, 'POST', '/branches/create', $options, array( 'git:write', 'git:read' ) );
+		return $this->client->request_repo(
+			$this->id,
+			'POST',
+			'/branches/create',
+			$this->official_fields(
+				$options,
+				array(
+					'targetBranch'      => 'target_branch',
+					'targetIsEphemeral' => 'target_is_ephemeral',
+					'baseBranch'        => 'base_branch',
+					'baseRef'           => 'base_ref',
+					'baseIsEphemeral'   => 'base_is_ephemeral',
+					'preferredBase'     => 'preferred_base',
+				)
+			),
+			array( 'git:write', 'git:read' )
+		);
 	}
 
 	public function delete_branch( $name, $options = array() ) {
@@ -101,6 +117,22 @@ class RemoteRepository {
 	}
 
 	public function merge( $options ) {
+		$options = $this->official_fields(
+			$options,
+			array(
+				'sourceBranch'            => 'source_branch',
+				'sourceIsEphemeral'       => 'source_is_ephemeral',
+				'targetBranch'            => 'target_branch',
+				'targetIsEphemeral'       => 'target_is_ephemeral',
+				'expectedTargetSha'       => 'expected_target_sha',
+				'commitMessage'           => 'commit_message',
+				'allowUnrelatedHistories' => 'allow_unrelated_histories',
+			)
+		);
+		if ( ! isset( $options['strategy'] ) ) {
+			$options['strategy'] = 'merge';
+		}
+
 		return $this->client->request_repo( $this->id, 'POST', '/merge', $options, array( 'git:write', 'git:read' ) );
 	}
 
@@ -165,8 +197,8 @@ class RemoteRepository {
 				$options,
 				array_filter(
 					array(
-						'commitSha'    => $sha,
-						'targetBranch' => $branch,
+						'commit_sha'    => $sha,
+						'target_branch' => $branch,
 					),
 					static function ( $value ) {
 						return null !== $value;
@@ -186,8 +218,8 @@ class RemoteRepository {
 				$options,
 				array_filter(
 					array(
-						'commitSha'    => $sha,
-						'targetBranch' => $branch,
+						'commit_sha'    => $sha,
+						'target_branch' => $branch,
 					),
 					static function ( $value ) {
 						return null !== $value;
@@ -289,5 +321,16 @@ class RemoteRepository {
 
 	private function query( $options ) {
 		return empty( $options ) ? '' : '?' . http_build_query( $options );
+	}
+
+	private function official_fields( $options, $field_map ) {
+		foreach ( $field_map as $alias => $official ) {
+			if ( array_key_exists( $alias, $options ) && ! array_key_exists( $official, $options ) ) {
+				$options[ $official ] = $options[ $alias ];
+			}
+			unset( $options[ $alias ] );
+		}
+
+		return $options;
 	}
 }

@@ -1189,6 +1189,20 @@ $assert( str_contains( $commit_diff['files'][0]['raw'] ?? '', 'diff --git a/docs
 $branch_diff = $repo->get_branch_diff( 'main', 'feature' );
 $assert( ! empty( $branch_diff['files'] ?? array() ), 'SDK branch diff returned no files' );
 $assert( isset( $branch_diff['stats']['files'] ), 'SDK branch diff did not include stats' );
+$repo->create_branch( array( 'targetBranch' => 'sdk-merge-source', 'baseRef' => 'main' ) );
+$merge_source = $repo->create_commit_from_files(
+	array(
+		'targetBranch'  => 'sdk-merge-source',
+		'commitMessage' => 'sdk merge source',
+		'author'        => array( 'name' => 'Codex', 'email' => 'codex@example.test' ),
+		'files'         => array( array( 'path' => 'docs/sdk-merged.txt', 'content' => 'hello sdk merge' ) ),
+	)
+);
+$merged = $repo->merge( array( 'sourceBranch' => 'sdk-merge-source', 'targetBranch' => 'main' ) );
+$assert( ( $merged['result'] ?? '' ) === 'fast_forward', 'SDK merge did not default to merge strategy' );
+$assert( ( $merged['source']['branch'] ?? '' ) === 'sdk-merge-source', 'SDK merge returned wrong source branch' );
+$assert( ( $merged['target']['branch'] ?? '' ) === 'main', 'SDK merge returned wrong target branch' );
+$assert( ( $merged['target']['new_sha'] ?? '' ) === ( $merge_source['commitSha'] ?? '' ), 'SDK merge did not advance target to source SHA' );
 
 $repo->create_branch( array( 'targetBranch' => 'sdk-restore', 'baseRef' => 'main' ) );
 $restored = $repo->restore_commit(
