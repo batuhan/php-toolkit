@@ -15,6 +15,7 @@ tag_fork_repo_id="e2e/tag-fork-$(date +%s)-$$"
 retry_repo_id="e2e/retry-$(date +%s)-$$"
 upstream_repo_id="e2e/upstream-$(date +%s)-$$"
 mirror_repo_id="e2e/mirror-$(date +%s)-$$"
+jwt_create_repo_id="e2e/jwt-create-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
 cleanup() {
 	rm -rf "$tmp_root"
@@ -118,6 +119,29 @@ grep -qi '^Content-Type: application/problem+json' "$problem_headers"
 [[ "$(json_value detail < "$tmp_root/response.txt")" == "missing token" ]]
 [[ "$(json_value error < "$tmp_root/response.txt")" == "missing token" ]]
 
+jwt_create_token="$(
+	dc exec -T -e PHP_GIT_SERVER_CREATE_REPO="$jwt_create_repo_id" app php -r '
+		require "vendor/autoload.php";
+		$config = PhpGitServer\Config::fromEnvironment();
+		$client = new WordPress\PhpGitServer\Client([
+			"name" => "php-git-server",
+			"key" => (string) file_get_contents($config->jwtPrivateKeyFile),
+			"baseUrl" => "http://127.0.0.1/api",
+		]);
+		echo $client->generate_jwt(getenv("PHP_GIT_SERVER_CREATE_REPO"), ["repo:write", "git:read"], 3600), PHP_EOL;
+	'
+)"
+[[ "$(status_code "$base_url/api/repos?default_branch=trunk" \
+	-X POST \
+	-H "Authorization: Bearer $jwt_create_token" \
+	-H 'Content-Type: application/json' \
+	-d '{}')" == "200" ]]
+[[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$jwt_create_repo_id" ]]
+[[ "$(json_value http_url < "$tmp_root/response.txt")" == "$base_url/$jwt_create_repo_id" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "repository created" ]]
+[[ "$(status_code "$base_url/api/repos/$jwt_create_repo_id" -H "Authorization: Bearer $jwt_create_token")" == "200" ]]
+[[ "$(json_value defaultBranch < "$tmp_root/response.txt")" == "trunk" ]]
+
 key="$(
 	dc exec -T app php -r '
 		require "vendor/autoload.php";
@@ -193,8 +217,10 @@ grep -q 'missing token' "$tmp_root/response.txt"
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$api_repo_id\",\"defaultBranch\":\"main\",\"webhooks\":[{\"id\":\"health\",\"url\":\"http://127.0.0.1/health\",\"secret\":\"happy-path-webhook-secret\",\"events\":[\"push\"]}]}")" == "201" ]]
-grep -q "\"id\": \"$api_repo_id\"" "$tmp_root/response.txt"
+	-d "{\"id\":\"$api_repo_id\",\"defaultBranch\":\"main\",\"webhooks\":[{\"id\":\"health\",\"url\":\"http://127.0.0.1/health\",\"secret\":\"happy-path-webhook-secret\",\"events\":[\"push\"]}]}")" == "200" ]]
+[[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value http_url < "$tmp_root/response.txt")" == "$base_url/$api_repo_id" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "repository created" ]]
 
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
@@ -216,7 +242,7 @@ auth_header="Authorization: Bearer $jwt"
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$inherit_repo_id\",\"defaultBranch\":\"develop\"}")" == "201" ]]
+	-d "{\"id\":\"$inherit_repo_id\",\"defaultBranch\":\"develop\"}")" == "200" ]]
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
@@ -233,14 +259,15 @@ inherit_auth_header="Authorization: Bearer $inherit_jwt"
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$inherit_fork_repo_id\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$inherit_repo_id\"}}")" == "201" ]]
-[[ "$(json_value defaultBranch < "$tmp_root/response.txt")" == "develop" ]]
+	-d "{\"id\":\"$inherit_fork_repo_id\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$inherit_repo_id\"}}")" == "200" ]]
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
 	-d "{\"repo\":\"$inherit_fork_repo_id\",\"scopes\":[\"git:read\"],\"ttl\":3600}")" == "200" ]]
 inherit_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
+[[ "$(status_code "$base_url/api/repos/$inherit_fork_repo_id" -H "Authorization: Bearer $inherit_fork_jwt")" == "200" ]]
+[[ "$(json_value defaultBranch < "$tmp_root/response.txt")" == "develop" ]]
 [[ "$(status_code "$base_url/api/repos/$inherit_fork_repo_id/files?path=docs/inherited.txt" -H "Authorization: Bearer $inherit_fork_jwt")" == "200" ]]
 grep -q 'hello inherited develop' "$tmp_root/response.txt"
 
@@ -261,7 +288,7 @@ commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$tag_fork_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$api_repo_id\",\"ref\":\"fork-snapshot\"}}")" == "201" ]]
+	-d "{\"id\":\"$tag_fork_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$api_repo_id\",\"ref\":\"fork-snapshot\"}}")" == "200" ]]
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
@@ -275,7 +302,7 @@ grep -q 'hello api' "$tmp_root/response.txt"
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$upstream_repo_id\",\"defaultBranch\":\"main\"}")" == "201" ]]
+	-d "{\"id\":\"$upstream_repo_id\",\"defaultBranch\":\"main\"}")" == "200" ]]
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
@@ -287,7 +314,7 @@ upstream_internal_url="http://auth:$key@127.0.0.1/$upstream_repo_id"
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$mirror_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"url\":\"$upstream_internal_url\",\"default_branch\":\"main\",\"pushOnWrite\":true}}")" == "201" ]]
+	-d "{\"id\":\"$mirror_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"url\":\"$upstream_internal_url\",\"default_branch\":\"main\",\"pushOnWrite\":true}}")" == "200" ]]
 if grep -q "$key" "$tmp_root/response.txt"; then
 	echo "repo metadata exposed upstream credentials" >&2
 	exit 1
@@ -335,7 +362,7 @@ done
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$retry_repo_id\",\"defaultBranch\":\"main\",\"webhooks\":[{\"id\":\"retry-me\",\"url\":\"http://127.0.0.1:1/unreachable\",\"secret\":\"retry-secret\",\"events\":[\"push\"],\"retryDelay\":0,\"maxAttempts\":2,\"timeout\":0.2}]}")" == "201" ]]
+	-d "{\"id\":\"$retry_repo_id\",\"defaultBranch\":\"main\",\"webhooks\":[{\"id\":\"retry-me\",\"url\":\"http://127.0.0.1:1/unreachable\",\"secret\":\"retry-secret\",\"events\":[\"push\"],\"retryDelay\":0,\"maxAttempts\":2,\"timeout\":0.2}]}")" == "200" ]]
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
@@ -420,7 +447,7 @@ grep -q 'ref policy rejected push' "$tmp_root/response.txt"
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$fork_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$api_repo_id\",\"ref\":\"main\"},\"webhooks\":[{\"id\":\"sync-health\",\"url\":\"http://127.0.0.1/health\",\"secret\":\"happy-path-webhook-secret\",\"events\":[\"repo.sync.*\"]}]}")" == "201" ]]
+	-d "{\"id\":\"$fork_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$api_repo_id\",\"ref\":\"main\"},\"webhooks\":[{\"id\":\"sync-health\",\"url\":\"http://127.0.0.1/health\",\"secret\":\"happy-path-webhook-secret\",\"events\":[\"repo.sync.*\"]}]}")" == "200" ]]
 
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \

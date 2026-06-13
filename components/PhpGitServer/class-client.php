@@ -37,6 +37,16 @@ class Client {
 	public function create_repo( $options = array() ) {
 		$id   = $options['id'] ?? $options['repo'] ?? null;
 		$data = $this->request( 'POST', '/repos', $options, $this->generate_jwt( $id, array( 'repo:write', 'git:write', 'git:read' ) ) );
+		if ( isset( $data['repo_id'] ) && ! isset( $data['id'] ) ) {
+			$data['id'] = $data['repo_id'];
+		}
+		if ( ! isset( $data['defaultBranch'], $data['default_branch'] ) ) {
+			if ( isset( $options['defaultBranch'] ) ) {
+				$data['defaultBranch'] = $options['defaultBranch'];
+			} elseif ( isset( $options['default_branch'] ) ) {
+				$data['default_branch'] = $options['default_branch'];
+			}
+		}
 
 		return new RemoteRepository( $this, $data );
 	}

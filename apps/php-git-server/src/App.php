@@ -148,8 +148,19 @@ final class App {
 		}
 		$defaultBranch = isset($body['defaultBranch']) || isset($body['default_branch'])
 			? (string) ($body['defaultBranch'] ?? $body['default_branch'])
-			: null;
-		$this->json(201, $this->repos->create($repo, $defaultBranch, $body));
+			: (isset($_GET['default_branch']) ? (string) $_GET['default_branch'] : null);
+		$created = $this->repos->create($repo, $defaultBranch, $body);
+		$this->json(200, $this->repoCreationResponse($created));
+	}
+
+	private function repoCreationResponse(array $repo): array {
+		$repoId = (string) ($repo['id'] ?? $repo['repo_id'] ?? '');
+
+		return [
+			'repo_id' => $repoId,
+			'http_url' => $this->requestBaseUrl() . '/' . ltrim($repoId, '/'),
+			'message' => 'repository created',
+		];
 	}
 
 	private function handleGitHttp(string $method): void {

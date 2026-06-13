@@ -10,7 +10,7 @@ class RemoteRepository {
 
 	public function __construct( Client $client, $data ) {
 		$this->client         = $client;
-		$this->id             = $data['id'];
+		$this->id             = $data['id'] ?? $data['repo_id'];
 		$this->defaultBranch  = $data['defaultBranch'] ?? $data['default_branch'] ?? 'main';
 		$this->default_branch = $this->defaultBranch;
 	}

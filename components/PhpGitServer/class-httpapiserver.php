@@ -69,7 +69,11 @@ class HttpApiServer {
 			if ( ! $id ) {
 				throw new ApiError( 'repository id is required', 422 );
 			}
-			$this->json( $response, 201, $this->store->create_repo( $id, $body ) );
+			if ( isset( $query['default_branch'] ) && ! isset( $body['default_branch'], $body['defaultBranch'] ) ) {
+				$body['default_branch'] = $query['default_branch'];
+			}
+			$repo = $this->store->create_repo( $id, $body );
+			$this->json( $response, 200, $this->repo_creation_response( $request, $repo ) );
 			return;
 		}
 
@@ -738,6 +742,16 @@ class HttpApiServer {
 		$host   = $request->get_header( 'x-forwarded-host' ) ?? $request->get_header( 'host' ) ?? $parts['host'] ?? 'localhost';
 
 		return rtrim( $scheme . '://' . $host, '/' );
+	}
+
+	private function repo_creation_response( IncomingRequest $request, $repo ) {
+		$repo_id = (string) ( $repo['id'] ?? $repo['repo_id'] ?? '' );
+
+		return array(
+			'repo_id'  => $repo_id,
+			'http_url' => $this->request_base_url( $request ) . '/' . ltrim( $repo_id, '/' ),
+			'message'  => 'repository created',
+		);
 	}
 
 	private function validate_ref_update_policy( $claims, $ref_name, $old_oid, $new_oid, $repository ) {
