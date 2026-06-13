@@ -55,6 +55,11 @@ class HttpApiServer {
 		if ( 'api' === ( $parts[0] ?? '' ) ) {
 			array_shift( $parts );
 		}
+		if ( 'v1' === ( $parts[0] ?? '' ) ) {
+			array_shift( $parts );
+			$this->handle_legacy_api_request( $request, $response, $parts, $query, $body );
+			return;
+		}
 
 		if ( array( 'repos' ) === $parts && 'GET' === $method ) {
 			$claims = $this->authenticate( $request, null, 'org:read' );
@@ -163,6 +168,123 @@ class HttpApiServer {
 		}
 
 		throw new ApiError( 'not found', 404 );
+	}
+
+	private function handle_legacy_api_request( IncomingRequest $request, ResponseWriteStream $response, $parts, $query, $body ) {
+		$method = strtoupper( $request->method );
+		if ( array( 'repos' ) === $parts && 'GET' === $method ) {
+			$claims = $this->authenticate( $request, null, 'org:read' );
+			unset( $claims );
+			$this->json( $response, 200, $this->store->list_repos( $query ) );
+			return;
+		}
+		if ( array( 'repos' ) === $parts && 'POST' === $method ) {
+			$claims = $this->authenticate( $request, $body['id'] ?? null, 'repo:write' );
+			$id     = $body['id'] ?? $body['repo'] ?? $claims['repo'] ?? null;
+			if ( ! $id ) {
+				throw new ApiError( 'repository id is required', 422 );
+			}
+			if ( isset( $query['default_branch'] ) && ! isset( $body['default_branch'], $body['defaultBranch'] ) ) {
+				$body['default_branch'] = $query['default_branch'];
+			}
+			$repo = $this->store->create_repo( $id, $body );
+			$this->json( $response, 200, $this->repo_creation_response( $request, $repo ) );
+			return;
+		}
+		if ( array( 'repo' ) === $parts && 'GET' === $method ) {
+			$repo = $this->legacy_repo_id( $request, $query, $body, 'git:read' );
+			$this->json( $response, 200, $this->store->repo_record( $repo ) );
+			return;
+		}
+		if ( array( 'repo' ) === $parts && ( 'PATCH' === $method || 'PUT' === $method ) ) {
+			$repo = $this->legacy_repo_id( $request, $query, $body, 'repo:write' );
+			$this->json( $response, 200, $this->store->update_repo( $repo, $body ) );
+			return;
+		}
+
+		if ( 'repos' !== ( $parts[0] ?? '' ) ) {
+			throw new ApiError( 'not found', 404 );
+		}
+
+		$resource = $parts[1] ?? '';
+		if ( 'delete' === $resource && 'DELETE' === $method ) {
+			$repo = $this->legacy_repo_id( $request, $query, $body, 'repo:write' );
+			$this->json( $response, 200, $this->store->delete_repo( $repo ) );
+			return;
+		}
+		if ( 'base' === $resource && 'DELETE' === $method ) {
+			$repo = $this->legacy_repo_id( $request, $query, $body, 'repo:write' );
+			$this->store->unset_base_repo( $repo );
+			$this->json( $response, 200, array( 'message' => 'repository detached' ) );
+			return;
+		}
+
+		$scope = 'git:write';
+		if (
+			in_array( $resource, array( 'archive', 'blame', 'commit', 'diff', 'file', 'files', 'grep', 'head-file', 'list-files-metadata' ), true ) ||
+			( in_array( $resource, array( 'branches', 'commits', 'tags', 'notes' ), true ) && in_array( $method, array( 'GET', 'HEAD' ), true ) )
+		) {
+			$scope = 'git:read';
+		}
+		if ( 'git-credentials' === $resource || 'credentials' === $resource ) {
+			$scope = 'repo:write';
+		}
+		$repo = $this->legacy_repo_id( $request, $query, $body, $scope );
+
+		if ( 'branches' === $resource ) {
+			$this->handle_branches( $request, $response, $repo, array_slice( $parts, 2 ), $query, $body );
+			return;
+		}
+		if ( 'merge' === $resource ) {
+			$claims = $this->authenticate( $request, $repo, 'git:write' );
+			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main';
+			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? false );
+			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
+			$this->json( $response, 200, $this->store->merge_branch( $repo, $body['sourceBranch'] ?? $body['source_branch'] ?? $body['source'] ?? null, $target_branch, $body ) );
+			return;
+		}
+		if ( in_array( $resource, array( 'commits', 'commit', 'diff', 'diff-commit', 'commit-pack', 'reset-commits', 'restore-commit' ), true ) ) {
+			$this->handle_commits( $request, $response, $repo, $resource, array_slice( $parts, 2 ), $query, $body );
+			return;
+		}
+		if ( in_array( $resource, array( 'files', 'file', 'archive', 'grep', 'blame', 'head-file', 'list-files-metadata' ), true ) ) {
+			$this->handle_files( $request, $response, $repo, $resource, array_slice( $parts, 2 ), $query, $body );
+			return;
+		}
+		if ( 'tags' === $resource ) {
+			$this->handle_tags( $request, $response, $repo, array_slice( $parts, 2 ), $query, $body );
+			return;
+		}
+		if ( 'notes' === $resource || 'notes-read' === $resource || 'notes-write' === $resource || 'notes-delete' === $resource ) {
+			$this->handle_notes( $request, $response, $repo, array_slice( $parts, 2 ), $body, $query );
+			return;
+		}
+		if ( 'credentials' === $resource || 'git-credentials' === $resource ) {
+			$this->handle_credentials( $request, $response, $repo, array_slice( $parts, 2 ), $body );
+			return;
+		}
+		if ( 'pull-upstream' === $resource ) {
+			$claims = $this->authenticate( $request, $repo, 'git:write' );
+			$ref = $body['ref'] ?? $query['ref'] ?? null;
+			if ( $ref ) {
+				$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $ref, false ), null, null );
+			}
+			$this->store->pull_upstream( $repo, array_merge( $query, $body ) );
+			$this->json( $response, 202, array( 'message' => 'Repository sync initiated successfully' ) );
+			return;
+		}
+
+		throw new ApiError( 'not found', 404 );
+	}
+
+	private function legacy_repo_id( IncomingRequest $request, $query, $body, $scope ) {
+		$claims = $this->authenticate( $request, null, $scope );
+		$repo   = $body['repo'] ?? $body['repo_id'] ?? $body['repository'] ?? $body['repo_name'] ?? $query['repo'] ?? $query['repo_id'] ?? $query['repository'] ?? $query['repo_name'] ?? $query['id'] ?? $claims['repo'] ?? null;
+		if ( ! $repo ) {
+			throw new ApiError( 'repository id is required', 422 );
+		}
+
+		return $repo;
 	}
 
 	private function handle_branches( IncomingRequest $request, ResponseWriteStream $response, $repo, $parts, $query, $body ) {
@@ -360,9 +482,9 @@ class HttpApiServer {
 			$this->json( $response, 200, $this->store->create_tag( $repo, $body['name'] ?? null, $body['target'] ?? $body['sha'] ?? $body['ref'] ?? 'HEAD', $body ) );
 			return;
 		}
-		if ( 'DELETE' === $method && isset( $parts[0] ) ) {
+		if ( 'DELETE' === $method && ( isset( $parts[0] ) || isset( $body['name'] ) || isset( $query['name'] ) ) ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
-			$name = rawurldecode( $parts[0] );
+			$name = isset( $parts[0] ) ? rawurldecode( $parts[0] ) : ( $body['name'] ?? $query['name'] );
 			$this->enforce_ref_policy( $claims, $repo, 'refs/tags/' . $name, null, null );
 			$this->json( $response, 200, $this->store->delete_tag( $repo, $name ) );
 			return;

@@ -382,6 +382,19 @@ auth_header="Authorization: Bearer $jwt"
 [[ "$(json_value url < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 [[ "$(json_value default_branch < "$tmp_root/response.txt")" == "main" ]]
 
+[[ "$(status_code "$base_url/api/v1/repos?q=$api_repo_id" -H "$auth_header")" == "200" ]]
+[[ "$(json_value repos.0.repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(status_code "$base_url/api/v1/repo" -H "$auth_header")" == "200" ]]
+[[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value default_branch < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(status_code "$base_url/api/v1/repo" \
+	-X PATCH \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"default_branch":"main"}')" == "200" ]]
+[[ "$(json_value id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value default_branch < "$tmp_root/response.txt")" == "main" ]]
+
 [[ "$(status_code "$base_url/api/repos" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
@@ -423,6 +436,44 @@ grep -q 'hello inherited develop' "$tmp_root/response.txt"
 	-d '{"commitMessage":"api commit","files":[{"path":"docs/hello.txt","content":"hello api"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/v1/repos/file?path=docs/hello.txt" -H "$auth_header")" == "200" ]]
+grep -q 'hello api' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/v1/repos/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"target_branch":"legacy-v1","base_ref":"main"}')" == "200" ]]
+[[ "$(json_value target_branch < "$tmp_root/response.txt")" == "legacy-v1" ]]
+[[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+
+[[ "$(status_code "$base_url/api/v1/repos/grep" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"rev":"main","query":{"pattern":"hello","case_sensitive":true},"pagination":{"limit":10}}')" == "200" ]]
+[[ "$(json_value matches.0.path < "$tmp_root/response.txt")" == "docs/hello.txt" ]]
+[[ "$(json_value matches.0.lines.0.text < "$tmp_root/response.txt")" == "hello api" ]]
+
+[[ "$(status_code "$base_url/api/v1/repos/tags" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"name\":\"legacy-v1\",\"target\":\"$commit_sha\"}")" == "200" ]]
+[[ "$(json_value name < "$tmp_root/response.txt")" == "legacy-v1" ]]
+[[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+
+[[ "$(status_code "$base_url/api/v1/repos/tags" -H "$auth_header")" == "200" ]]
+grep -q 'legacy-v1' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/v1/repos/tags" \
+	-X DELETE \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"name":"legacy-v1"}')" == "200" ]]
+[[ "$(json_value name < "$tmp_root/response.txt")" == "legacy-v1" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "tag deleted" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \
 	-X POST \
@@ -1188,6 +1239,31 @@ git_credential_created_at="$(json_value created_at < "$tmp_root/response.txt")"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials/$git_credential_id" \
 	-X DELETE \
 	-H "$auth_header")" == "204" ]]
+[[ ! -s "$tmp_root/response.txt" ]]
+
+[[ "$(status_code "$base_url/api/v1/repos/git-credentials" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"username":"git","password":"legacy-secret"}')" == "201" ]]
+legacy_git_credential_id="$(json_value id < "$tmp_root/response.txt")"
+legacy_git_credential_created_at="$(json_value created_at < "$tmp_root/response.txt")"
+[[ "$legacy_git_credential_id" =~ ^ggc_[0-9a-f]{16}$ ]]
+[[ -n "$legacy_git_credential_created_at" ]]
+
+[[ "$(status_code "$base_url/api/v1/repos/git-credentials" \
+	-X PUT \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$legacy_git_credential_id\",\"username\":\"git\",\"password\":\"legacy-rotated-secret\"}")" == "200" ]]
+[[ "$(json_value id < "$tmp_root/response.txt")" == "$legacy_git_credential_id" ]]
+[[ "$(json_value created_at < "$tmp_root/response.txt")" == "$legacy_git_credential_created_at" ]]
+
+[[ "$(status_code "$base_url/api/v1/repos/git-credentials" \
+	-X DELETE \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$legacy_git_credential_id\"}")" == "204" ]]
 [[ ! -s "$tmp_root/response.txt" ]]
 
 lfs_body='hello lfs object'
