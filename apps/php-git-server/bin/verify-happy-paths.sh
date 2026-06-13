@@ -798,6 +798,39 @@ json_value files.0.raw < "$tmp_root/response.txt" | grep -q 'diff --git a/docs/h
 [[ "$(json_value stats.files < "$tmp_root/response.txt")" == "0" ]]
 [[ "$(json_value filtered_files < "$tmp_root/response.txt")" == "[]" ]]
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"feature","commitMessage":"feature merge source","files":[{"path":"docs/merged.txt","content":"hello merge"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+merge_source_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$merge_source_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"source_branch":"feature","target_branch":"main","strategy":"merge","commit_message":"Merge feature"}')" == "200" ]]
+merge_commit_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
+[[ "$merge_commit_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_value result < "$tmp_root/response.txt")" == "fast_forward" ]]
+[[ "$(json_value tree_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_value merge_base_sha < "$tmp_root/response.txt")" == "$feature_branch_sha" ]]
+[[ "$(json_value source.branch < "$tmp_root/response.txt")" == "feature" ]]
+[[ "$(json_value source.ephemeral < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_value source.sha < "$tmp_root/response.txt")" == "$merge_source_sha" ]]
+[[ "$(json_value target.branch < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(json_value target.ephemeral < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_value target.old_sha < "$tmp_root/response.txt")" == "$feature_branch_sha" ]]
+[[ "$(json_value target.new_sha < "$tmp_root/response.txt")" == "$merge_commit_sha" ]]
+[[ "$(json_value promoted_commits < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(json_has_field commitSha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field conflicts < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field target previous_sha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field target sha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs/merged.txt" -H "$auth_header")" == "200" ]]
+grep -q 'hello merge' "$tmp_root/response.txt"
+
 blob_data="$(printf 'packed api' | base64 | tr -d '\n')"
 pack_body="$(printf '%s\n%s\n' \
 	'{"metadata":{"target_branch":"main","commit_message":"pack commit","author":{"name":"Codex","email":"codex@example.test"},"files":[{"path":"docs/packed.txt","operation":"upsert","content_id":"blob-1"}]}}' \

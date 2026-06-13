@@ -203,10 +203,10 @@ class HttpApiServer {
 		}
 		if ( 'POST' === $method && isset( $parts[0], $parts[1] ) && 'merge' === $parts[1] ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
-			$target_branch = $body['targetBranch'] ?? $body['target'] ?? 'main';
+			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main';
 			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? false );
 			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
-			$this->json( $response, 200, $this->store->merge_branch( $repo, rawurldecode( $parts[0] ), $body['targetBranch'] ?? $body['target'] ?? 'main', $body ) );
+			$this->json( $response, 200, $this->store->merge_branch( $repo, rawurldecode( $parts[0] ), $target_branch, $body ) );
 			return;
 		}
 		throw new ApiError( 'not found', 404 );

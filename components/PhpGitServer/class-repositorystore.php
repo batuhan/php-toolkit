@@ -1106,6 +1106,12 @@ class RepositoryStore {
 	}
 
 	public function merge_branch( $id, $source, $target, $options = array() ) {
+		if ( ! $source ) {
+			throw new ApiError( 'source branch is required', 422 );
+		}
+		if ( ! $target ) {
+			throw new ApiError( 'target branch is required', 422 );
+		}
 		$repo          = $this->get_repo( $id );
 		$previous_head = $repo->get_branch_tip( 'HEAD', array( 'follow_symrefs' => false ) );
 		$source_ephemeral = $this->bool_option( $options, 'source_is_ephemeral' ) || $this->bool_option( $options, 'sourceIsEphemeral' );
@@ -1113,27 +1119,79 @@ class RepositoryStore {
 		$source_ref       = $this->branch_ref( $source, $source_ephemeral );
 		$target_ref       = $this->branch_ref( $target, $target_ephemeral );
 		$old_target       = $this->resolve_ref( $repo, $target, array( 'ephemeral' => $target_ephemeral ) );
-		$repo->checkout( $target_ref );
-		$result = $repo->merge( $source_ref, $options );
-		$repo->set_branch_tip( $target_ref, $result['new_head'] );
-		$repo->checkout( $previous_head );
+		$source_sha       = $this->resolve_ref( $repo, $source, array( 'ephemeral' => $source_ephemeral ) );
+		$expected_target  = $options['expected_target_sha'] ?? $options['expectedTargetSha'] ?? null;
+		if ( null !== $expected_target && $expected_target !== $old_target ) {
+			throw new ApiError( 'target branch has changed', 409 );
+		}
+		$merge_base_sha   = $repo->find_first_common_ancestor( $old_target, $source_sha );
+		$result_name      = 'merge_commit';
+		$new_head         = $source_sha;
+
+		if ( $source_sha === $old_target ) {
+			$result_name = 'no_op';
+			$new_head    = $old_target;
+		} elseif ( $merge_base_sha === $old_target ) {
+			$result_name = 'fast_forward';
+			$repo->set_branch_tip( $target_ref, $source_sha );
+		} else {
+			try {
+				$repo->checkout( $target_ref );
+				$result   = $repo->merge( $source_ref, $options );
+				$new_head = $result['new_head'];
+				$repo->set_branch_tip( $target_ref, $new_head );
+			} finally {
+				$repo->checkout( $previous_head );
+			}
+		}
+		$new_commit = $repo->read_object( $new_head )->as_commit();
 
 		return array(
-			'commitSha' => $result['new_head'],
-			'conflicts' => $result['conflicts'],
-			'source'    => array(
+			'result'           => $result_name,
+			'commit_sha'       => $new_head,
+			'tree_sha'         => $new_commit->tree,
+			'merge_base_sha'   => $merge_base_sha,
+			'source'           => array(
 				'branch'    => $source,
 				'ephemeral' => $source_ephemeral,
-				'sha'       => $this->resolve_ref( $repo, $source, array( 'ephemeral' => $source_ephemeral ) ),
+				'sha'       => $source_sha,
 			),
-			'target'    => array(
-				'branch'       => $target,
-				'ephemeral'    => $target_ephemeral,
-				'previous_sha' => $old_target,
-				'sha'          => $result['new_head'],
+			'target'           => array(
+				'branch'    => $target,
+				'ephemeral' => $target_ephemeral,
+				'old_sha'   => $old_target,
+				'new_sha'   => $new_head,
 			),
-			'promoted_commits' => count( $repo->get_ancestors_hashes( array( 'commit_hash' => $result['new_head'], 'on_missing' => 'return-early' ) ) ),
+			'promoted_commits' => $this->count_commits_since_ancestor( $repo, $source_sha, $merge_base_sha ),
 		);
+	}
+
+	private function count_commits_since_ancestor( GitRepository $repo, $head_sha, $ancestor_sha ) {
+		if ( $head_sha === $ancestor_sha ) {
+			return 0;
+		}
+		$count = 0;
+		$seen  = array();
+		$stack = array( $head_sha );
+		while ( ! empty( $stack ) ) {
+			$sha = array_pop( $stack );
+			if ( $sha === $ancestor_sha || isset( $seen[ $sha ] ) || Commit::is_null_hash( $sha ) ) {
+				continue;
+			}
+			$seen[ $sha ] = true;
+			++$count;
+			try {
+				$commit = $repo->read_object( $sha )->as_commit();
+			} catch ( GitException $e ) {
+				unset( $e );
+				continue;
+			}
+			foreach ( $commit->parents as $parent ) {
+				$stack[] = $parent;
+			}
+		}
+
+		return $count;
 	}
 
 	public function promote_ephemeral_branch( $id, $source, $target = null, $options = array() ) {
