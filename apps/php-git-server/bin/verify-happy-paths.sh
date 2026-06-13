@@ -305,7 +305,10 @@ commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
-	-d "{\"name\":\"fork-snapshot\",\"sha\":\"$commit_sha\"}")" == "201" ]]
+	-d "{\"name\":\"fork-snapshot\",\"target\":\"$commit_sha\"}")" == "200" ]]
+[[ "$(json_value name < "$tmp_root/response.txt")" == "fork-snapshot" ]]
+[[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "tag created" ]]
 [[ "$(status_code "$base_url/api/repos" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
@@ -878,11 +881,19 @@ PHP
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
-	-d "{\"name\":\"v1\",\"sha\":\"$commit_sha\"}")" == "201" ]]
-grep -q '"name":"v1"' "$tmp_root/response.txt"
+	-d "{\"name\":\"v1\",\"target\":\"$commit_sha\"}")" == "200" ]]
+[[ "$(json_value name < "$tmp_root/response.txt")" == "v1" ]]
+[[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "tag created" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" -H "$auth_header")" == "200" ]]
 grep -q 'v1' "$tmp_root/response.txt"
+[[ "$(json_value tags.0.cursor < "$tmp_root/response.txt")" =~ ^t_[0-9a-f]{12}$ ]]
+[[ "$(json_value tags.0.sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/tags/v1" -X DELETE -H "$auth_header")" == "200" ]]
+[[ "$(json_value name < "$tmp_root/response.txt")" == "v1" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "tag deleted" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
 	-X POST \

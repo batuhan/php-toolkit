@@ -940,7 +940,11 @@ class RepositoryStore {
 		}
 		$fs->put_contents( 'refs/tags/' . $name, $sha );
 
-		return array( 'name' => $name, 'sha' => $sha );
+		return array(
+			'name'    => $name,
+			'sha'     => $sha,
+			'message' => 'tag created',
+		);
 	}
 
 	public function list_tags( $id, $options = array() ) {
@@ -950,10 +954,21 @@ class RepositoryStore {
 		if ( $fs->is_dir( 'refs/tags' ) ) {
 			foreach ( $fs->ls( 'refs/tags' ) as $name ) {
 				if ( $fs->is_file( 'refs/tags/' . $name ) ) {
-					$tags[] = array( 'name' => $name, 'sha' => trim( $fs->get_contents( 'refs/tags/' . $name ) ) );
+					$sha    = trim( $fs->get_contents( 'refs/tags/' . $name ) );
+					$tags[] = array(
+						'name'   => $name,
+						'sha'    => $sha,
+						'cursor' => 't_' . substr( sha1( $name . "\n" . $sha ), 0, 12 ),
+					);
 				}
 			}
 		}
+		usort(
+			$tags,
+			static function ( $a, $b ) {
+				return strcmp( $a['name'], $b['name'] );
+			}
+		);
 
 		return $this->paginate( 'tags', $tags, $options );
 	}
@@ -962,7 +977,11 @@ class RepositoryStore {
 		$fs = $this->get_repo( $id )->get_object_storage_filesystem();
 		$fs->rm( 'refs/tags/' . $name );
 
-		return array( 'deleted' => true );
+		return array(
+			'deleted' => true,
+			'name'    => $name,
+			'message' => 'tag deleted',
+		);
 	}
 
 	public function note( $id, $sha, $content = null, $append = false, $options = array() ) {

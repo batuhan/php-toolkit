@@ -346,7 +346,7 @@ class HttpApiServer {
 		if ( 'POST' === $method ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			$this->enforce_ref_policy( $claims, $repo, 'refs/tags/' . ( $body['name'] ?? '' ), null, null );
-			$this->json( $response, 201, $this->store->create_tag( $repo, $body['name'] ?? null, $body['sha'] ?? $body['ref'] ?? 'HEAD', $body ) );
+			$this->json( $response, 200, $this->store->create_tag( $repo, $body['name'] ?? null, $body['target'] ?? $body['sha'] ?? $body['ref'] ?? 'HEAD', $body ) );
 			return;
 		}
 		if ( 'DELETE' === $method && isset( $parts[0] ) ) {
