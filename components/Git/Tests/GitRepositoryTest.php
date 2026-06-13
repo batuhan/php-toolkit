@@ -173,6 +173,23 @@ COMMIT
 		$this->assertEquals( $commit_oid, $repo->get_branch_tip() );
 	}
 
+	public function test_initial_commit_does_not_use_null_hash_parent() {
+		$repo = new GitRepository( InMemoryFilesystem::create() );
+		$repo->set_branch_tip( 'refs/heads/trunk', Commit::NULL_HASH );
+		$repo->set_branch_tip( 'HEAD', 'ref: refs/heads/trunk' );
+		$commit_oid = $repo->commit(
+			array(
+				'updates' => array(
+					'hello-world.txt' => 'Hello, world!',
+				),
+			)
+		);
+
+		$commit = $repo->read_object( $commit_oid )->as_commit();
+		$this->assertSame( array(), $commit->parents );
+		$this->assertStringNotContainsString( 'parent ' . Commit::NULL_HASH, $commit->get_commit_string() );
+	}
+
 	public function test_find_path_descendants() {
 		$repo = new GitRepository( InMemoryFilesystem::create() );
 		$repo->set_branch_tip( 'refs/heads/trunk', Commit::NULL_HASH );

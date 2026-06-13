@@ -50,6 +50,11 @@ json_value() {
 	'
 }
 
+if ! git lfs version >/dev/null 2>&1; then
+	echo "git-lfs is required for PHP Git Server happy-path verification" >&2
+	exit 1
+fi
+
 dc up -d --build >/dev/null
 
 for _ in $(seq 1 30); do
@@ -602,5 +607,27 @@ grep -q 'download' "$tmp_root/response.txt"
 
 curl -sS -u "auth:$key" "$base_url/$api_repo_id/info/lfs/objects/$lfs_oid" -o "$tmp_root/lfs-downloaded.txt"
 cmp "$tmp_root/lfs-object.txt" "$tmp_root/lfs-downloaded.txt"
+
+lfs_client_repo="$tmp_root/lfs-client"
+lfs_client_clone="$tmp_root/lfs-client-clone"
+lfs_remote="${base_url/http:\/\//http:\/\/t:$jwt@}/$api_repo_id.git"
+GIT_TERMINAL_PROMPT=0 git clone "$lfs_remote" "$lfs_client_repo" >/dev/null
+cd "$lfs_client_repo"
+git config user.email codex@example.test
+git config user.name Codex
+git lfs install --local >/dev/null
+git lfs track "assets/*.bin" >/dev/null
+mkdir -p assets
+printf 'hello from git lfs client\n' > assets/client.bin
+git add .gitattributes assets/client.bin
+git commit -m 'add lfs client object' >/dev/null
+GIT_TERMINAL_PROMPT=0 git push origin main >/dev/null
+
+cd "$tmp_root"
+GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone "$lfs_remote" "$lfs_client_clone" >/dev/null
+cd "$lfs_client_clone"
+GIT_TERMINAL_PROMPT=0 git lfs pull >/dev/null
+grep -q 'hello from git lfs client' assets/client.bin
+git lfs ls-files | grep -q 'assets/client.bin'
 
 printf 'PHP Git Server happy paths verified for Git repo %s and API repo %s\n' "$repo_id" "$api_repo_id"
