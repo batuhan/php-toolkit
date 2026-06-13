@@ -33,4 +33,56 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$file = $store->get_file( 'team/project', 'README.md', array( 'ref' => 'main' ) );
 		$this->assertSame( "# Hello\n", $file['content'] );
 	}
+
+	public function test_lfs_batch_uses_per_object_download_errors() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+
+		$oid = hash( 'sha256', 'missing lfs object' );
+		$response = $store->lfs_batch(
+			'team/project',
+			'download',
+			array(
+				array(
+					'oid'  => $oid,
+					'size' => 18,
+				),
+			),
+			'https://git.example.test/team/project.git/info/lfs'
+		);
+
+		$this->assertSame( 'basic', $response['transfer'] );
+		$this->assertSame( $oid, $response['objects'][0]['oid'] );
+		$this->assertSame( 18, $response['objects'][0]['size'] );
+		$this->assertSame( array( 'code' => 404, 'message' => 'Object does not exist' ), $response['objects'][0]['error'] );
+		$this->assertArrayNotHasKey( 'actions', $response['objects'][0] );
+	}
+
+	public function test_lfs_batch_omits_upload_action_for_existing_objects() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+
+		$bytes = 'hello lfs object';
+		$oid = hash( 'sha256', $bytes );
+		$store->put_lfs_object( 'team/project', $oid, $bytes );
+
+		$response = $store->lfs_batch(
+			'team/project',
+			'upload',
+			array(
+				array(
+					'oid'  => $oid,
+					'size' => strlen( $bytes ),
+				),
+			),
+			'https://git.example.test/team/project.git/info/lfs'
+		);
+
+		$this->assertSame( $oid, $response['objects'][0]['oid'] );
+		$this->assertSame( strlen( $bytes ), $response['objects'][0]['size'] );
+		$this->assertArrayNotHasKey( 'actions', $response['objects'][0] );
+		$this->assertArrayNotHasKey( 'error', $response['objects'][0] );
+	}
 }

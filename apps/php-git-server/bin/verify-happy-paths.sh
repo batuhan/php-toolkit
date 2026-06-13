@@ -1751,20 +1751,26 @@ legacy_git_credential_created_at="$(json_value created_at < "$tmp_root/response.
 
 lfs_body='hello lfs object'
 lfs_oid="$(printf '%s' "$lfs_body" | sha256sum | awk '{print $1}')"
+lfs_missing_oid="$(printf 'missing lfs object' | sha256sum | awk '{print $1}')"
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
 	-u "auth:$key" \
 	-X POST \
 	-H 'Content-Type: application/vnd.git-lfs+json' \
 	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 grep -q "\"oid\":\"$lfs_oid\"" "$tmp_root/response.txt"
+[[ "$(json_value objects.0.actions.upload.header.Content-Type < "$tmp_root/response.txt")" == "application/octet-stream" ]]
 
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
 	-u "auth:$key" \
 	-X POST \
 	-H 'Content-Type: application/vnd.git-lfs+json' \
 	-H 'X-Forwarded-Proto: https' \
 	-H 'X-Forwarded-Host: git.example.test' \
 	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value objects.0.actions.upload.href < "$tmp_root/response.txt")" == "https://git.example.test/$api_repo_id.git/info/lfs/objects/$lfs_oid" ]]
 
 printf '%s' "$lfs_body" > "$tmp_root/lfs-object.txt"
@@ -1775,11 +1781,37 @@ printf '%s' "$lfs_body" > "$tmp_root/lfs-object.txt"
 	--data-binary "@$tmp_root/lfs-object.txt")" == "200" ]]
 
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value objects.0.oid < "$tmp_root/response.txt")" == "$lfs_oid" ]]
+[[ "$(json_path_has_field objects.0 actions < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field objects.0 error < "$tmp_root/response.txt")" == "false" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
 	-u "auth:$key" \
 	-X POST \
 	-H 'Content-Type: application/vnd.git-lfs+json' \
 	-d "{\"operation\":\"download\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 grep -q 'download' "$tmp_root/response.txt"
+[[ "$(json_value objects.0.actions.download.href < "$tmp_root/response.txt")" == "$base_url/$api_repo_id.git/info/lfs/objects/$lfs_oid" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d "{\"operation\":\"download\",\"objects\":[{\"oid\":\"$lfs_missing_oid\",\"size\":18}]}")" == "200" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value objects.0.oid < "$tmp_root/response.txt")" == "$lfs_missing_oid" ]]
+[[ "$(json_value objects.0.error.code < "$tmp_root/response.txt")" == "404" ]]
+[[ "$(json_value objects.0.error.message < "$tmp_root/response.txt")" == "Object does not exist" ]]
+[[ "$(json_path_has_field objects.0 actions < "$tmp_root/response.txt")" == "false" ]]
 
 curl -sS -u "auth:$key" "$base_url/$api_repo_id/info/lfs/objects/$lfs_oid" -o "$tmp_root/lfs-downloaded.txt"
 cmp "$tmp_root/lfs-object.txt" "$tmp_root/lfs-downloaded.txt"

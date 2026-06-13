@@ -1537,6 +1537,10 @@ class RepositoryStore {
 			$path = $this->lfs_path( $id, $oid );
 			$exists = file_exists( $path );
 			$actions = array();
+			$entry = array(
+				'oid'  => $oid,
+				'size' => $object['size'] ?? ( $exists ? filesize( $path ) : 0 ),
+			);
 			if ( 'upload' === $operation && ! $exists ) {
 				$actions['upload'] = array(
 					'href'   => rtrim( $base_href, '/' ) . '/objects/' . rawurlencode( $oid ),
@@ -1546,11 +1550,15 @@ class RepositoryStore {
 			if ( 'download' === $operation && $exists ) {
 				$actions['download'] = array( 'href' => rtrim( $base_href, '/' ) . '/objects/' . rawurlencode( $oid ) );
 			}
-			$result[] = array(
-				'oid'     => $oid,
-				'size'    => $object['size'] ?? ( $exists ? filesize( $path ) : 0 ),
-				'actions' => $actions,
-			);
+			if ( 'download' === $operation && ! $exists ) {
+				$entry['error'] = array(
+					'code'    => 404,
+					'message' => 'Object does not exist',
+				);
+			} elseif ( ! empty( $actions ) ) {
+				$entry['actions'] = $actions;
+			}
+			$result[] = $entry;
 		}
 
 		return array( 'transfer' => 'basic', 'objects' => $result );

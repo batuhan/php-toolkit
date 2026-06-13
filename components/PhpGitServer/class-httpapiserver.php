@@ -593,7 +593,7 @@ class HttpApiServer {
 			$body = $this->json_body( $request );
 			$this->authenticate( $request, $repo_id, ( $body['operation'] ?? 'download' ) === 'upload' ? 'git:write' : 'git:read' );
 			$base = preg_replace( '#/objects/batch$#', '', $this->request_base_url( $request ) . $path );
-			$this->json( $response, 200, $this->store->lfs_batch( $repo_id, $body['operation'] ?? 'download', $body['objects'] ?? array(), $base ) );
+			$this->lfs_json( $response, 200, $this->store->lfs_batch( $repo_id, $body['operation'] ?? 'download', $body['objects'] ?? array(), $base ) );
 			return;
 		}
 		if ( preg_match( '#/objects/([0-9a-f]{64})$#', $path, $matches ) ) {
@@ -1027,6 +1027,15 @@ class HttpApiServer {
 		$body = json_encode( $payload );
 		$response->send_http_code( $status );
 		$response->send_header( 'Content-Type', 'application/json' );
+		$response->send_header( 'Content-Length', strlen( $body ) );
+		$response->append_bytes( $body );
+		$response->close_writing();
+	}
+
+	private function lfs_json( ResponseWriteStream $response, $status, $payload ) {
+		$body = json_encode( $payload );
+		$response->send_http_code( $status );
+		$response->send_header( 'Content-Type', 'application/vnd.git-lfs+json' );
 		$response->send_header( 'Content-Length', strlen( $body ) );
 		$response->append_bytes( $body );
 		$response->close_writing();
