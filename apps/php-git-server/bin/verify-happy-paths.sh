@@ -701,11 +701,12 @@ file_header_head_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 	-d '{"target_branch":"api-reset","base_ref":"main"}')" == "200" ]]
 [[ "$(json_value target_branch < "$tmp_root/response.txt")" == "api-reset" ]]
 
+restore_body="$(printf '{"metadata":{"sha":"%s","target_branch":"api-reset","commit_message":"api restore commit"}}\n' "$commit_sha")"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/restore-commit" \
 	-X POST \
 	-H "$auth_header" \
-	-H 'Content-Type: application/json' \
-	-d "{\"sha\":\"$commit_sha\",\"target_branch\":\"api-reset\",\"commit_message\":\"api restore commit\"}")" == "201" ]]
+	-H 'Content-Type: application/x-ndjson' \
+	--data-binary "$restore_body")" == "201" ]]
 [[ "$(json_value result.branch < "$tmp_root/response.txt")" == "api-reset" ]]
 [[ "$(json_value commit.commit_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
 [[ "$(json_has_field commitSha < "$tmp_root/response.txt")" == "false" ]]
@@ -1472,6 +1473,19 @@ $assert(
 );
 $archive = $repo->get_archive_stream( array( 'include_globs' => array( 'docs/**' ) ) );
 $assert( strlen( $archive ) > 10 && substr( $archive, 0, 2 ) === "\x1f\x8b", 'SDK archive stream was not gzip data' );
+
+$pack_result = $repo->create_commit_from_pack(
+	array(
+		'targetBranch'  => 'main',
+		'commitMessage' => 'sdk pack commit',
+		'author'        => array( 'name' => 'Codex', 'email' => 'codex@example.test' ),
+		'files'         => array( array( 'path' => 'docs/sdk-packed.txt', 'content' => 'hello sdk pack' ) ),
+	)
+);
+$sdk_pack_sha = $pack_result['commit']['commit_sha'] ?? '';
+$assert( preg_match( '/^[0-9a-f]{40}$/', $sdk_pack_sha ) === 1, 'SDK pack commit did not return a SHA' );
+$assert( ( $pack_result['commit']['blob_count'] ?? 0 ) === 1, 'SDK pack commit returned the wrong blob count' );
+$assert( ( $repo->get_file( 'docs/sdk-packed.txt' )['content'] ?? '' ) === 'hello sdk pack', 'SDK pack commit file read failed' );
 
 $diff = "diff --git a/docs/sdk-diff.txt b/docs/sdk-diff.txt\n"
 	. "new file mode 100644\n"

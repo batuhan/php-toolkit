@@ -65,11 +65,26 @@ class RemoteRepository {
 	}
 
 	public function create_commit_from_diff( $options ) {
-		return $this->client->request_repo( $this->id, 'POST', '/diff-commit', $options, array( 'git:write', 'git:read' ) );
+		$metadata = $options;
+		$diff     = $metadata['diff'] ?? $metadata['patch'] ?? '';
+		unset( $metadata['diff'], $metadata['patch'] );
+		$lines = array(
+			array( 'metadata' => $metadata ),
+		);
+		if ( '' !== $diff ) {
+			$lines[] = array(
+				'diff_chunk' => array(
+					'data' => base64_encode( $diff ),
+					'eof'  => true,
+				),
+			);
+		}
+
+		return $this->client->request_repo_ndjson( $this->id, 'POST', '/diff-commit', $lines, array( 'git:write', 'git:read' ) );
 	}
 
 	public function create_commit_from_pack( $options ) {
-		return $this->client->request_repo( $this->id, 'POST', '/commit-pack', $options, array( 'git:write', 'git:read' ) );
+		return $this->client->request_repo_ndjson( $this->id, 'POST', '/commit-pack', $this->pack_lines( $options ), array( 'git:write', 'git:read' ) );
 	}
 
 	public function list_branches( $options = array() ) {
@@ -189,21 +204,25 @@ class RemoteRepository {
 	}
 
 	public function restore_commit( $sha, $branch = null, $options = array() ) {
-		return $this->client->request_repo(
+		return $this->client->request_repo_ndjson(
 			$this->id,
 			'POST',
 			'/restore-commit',
-			array_merge(
-				$options,
-				array_filter(
-					array(
-						'commit_sha'    => $sha,
-						'target_branch' => $branch,
+			array(
+				array(
+					'metadata' => array_merge(
+						$options,
+						array_filter(
+							array(
+								'commit_sha'    => $sha,
+								'target_branch' => $branch,
+							),
+							static function ( $value ) {
+								return null !== $value;
+							}
+						)
 					),
-					static function ( $value ) {
-						return null !== $value;
-					}
-				)
+				),
 			),
 			array( 'git:write', 'git:read' )
 		);
@@ -321,6 +340,34 @@ class RemoteRepository {
 
 	private function query( $options ) {
 		return empty( $options ) ? '' : '?' . http_build_query( $options );
+	}
+
+	private function pack_lines( $options ) {
+		$metadata = $options;
+		$files    = array();
+		$lines    = array();
+		$index    = 0;
+		foreach ( $metadata['files'] ?? array() as $file ) {
+			if ( array_key_exists( 'content', $file ) && ( $file['operation'] ?? 'upsert' ) !== 'delete' ) {
+				$content_id = $file['content_id'] ?? $file['contentId'] ?? 'blob-' . ++$index;
+				$content    = (string) $file['content'];
+				unset( $file['content'] );
+				$file['content_id'] = $content_id;
+				$lines[] = array(
+					'blob_chunk' => array(
+						'content_id' => $content_id,
+						'data'       => base64_encode( $content ),
+						'eof'        => true,
+					),
+				);
+			}
+			$files[] = $file;
+		}
+		if ( isset( $metadata['files'] ) ) {
+			$metadata['files'] = $files;
+		}
+
+		return array_merge( array( array( 'metadata' => $metadata ) ), $lines );
 	}
 
 	private function official_fields( $options, $field_map ) {

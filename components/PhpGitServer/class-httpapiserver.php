@@ -373,11 +373,12 @@ class HttpApiServer {
 		}
 		if ( 'POST' === $method && ( 'restore-commit' === $resource || ( 'commits' === $resource && isset( $parts[0] ) && 'restore' === $parts[0] ) ) ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
-			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? null;
+			$metadata = $this->commit_request_metadata( $body );
+			$target_branch = $metadata['targetBranch'] ?? $metadata['target_branch'] ?? null;
 			if ( $target_branch ) {
-				$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? $body['ephemeral'] ?? false ) ), null, null );
+				$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $this->bool_value( $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false ) ), null, null );
 			}
-			$this->json( $response, 201, $this->store->restore_commit( $repo, $body['commitSha'] ?? $body['commit_sha'] ?? $body['sha'] ?? null, $body['targetBranch'] ?? $body['target_branch'] ?? null, $body ) );
+			$this->json( $response, 201, $this->store->restore_commit( $repo, $metadata['commitSha'] ?? $metadata['commit_sha'] ?? $metadata['sha'] ?? null, $target_branch, $metadata ) );
 			return;
 		}
 		if ( 'POST' === $method && 'reset-commits' === $resource ) {
@@ -940,13 +941,17 @@ class HttpApiServer {
 	}
 
 	private function enforce_commit_policy( $claims, $repo, $body ) {
-		$metadata = $body['metadata'] ?? ( isset( $body['_ndjson'][0]['metadata'] ) ? $body['_ndjson'][0]['metadata'] : $body );
+		$metadata = $this->commit_request_metadata( $body );
 		$target_branch = $metadata['targetBranch'] ?? $metadata['target_branch'] ?? null;
 		if ( ! $target_branch ) {
 			return;
 		}
 		$target_ephemeral = $this->bool_value( $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false );
 		$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
+	}
+
+	private function commit_request_metadata( $body ) {
+		return $body['metadata'] ?? ( isset( $body['_ndjson'][0]['metadata'] ) ? $body['_ndjson'][0]['metadata'] : ( $body['_ndjson'][0] ?? $body ) );
 	}
 
 	private function enforce_ref_policy( $claims, $repo, $ref_name, $old_oid = null, $new_oid = null ) {

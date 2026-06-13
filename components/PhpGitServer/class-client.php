@@ -80,6 +80,10 @@ class Client {
 		return $this->request( $method, '/repos/' . $this->repo_path_id( $repo_id ) . $path, $body, $this->generate_jwt( $repo_id, $scopes ) );
 	}
 
+	public function request_repo_ndjson( $repo_id, $method, $path, $lines, $scopes = array( 'git:read' ) ) {
+		return $this->request( $method, '/repos/' . $this->repo_path_id( $repo_id ) . $path, $this->encode_ndjson( $lines ), $this->generate_jwt( $repo_id, $scopes ), true, 'application/x-ndjson', true );
+	}
+
 	public function request_repo_raw( $repo_id, $method, $path, $body = null, $scopes = array( 'git:read' ) ) {
 		return $this->request( $method, '/repos/' . $this->repo_path_id( $repo_id ) . $path, $body, $this->generate_jwt( $repo_id, $scopes ), false );
 	}
@@ -219,13 +223,13 @@ class Client {
 		return self::validate_webhook( $payload, $headers, $secret, $options );
 	}
 
-	private function request( $method, $path, $body, $token, $decode_json = true ) {
+	private function request( $method, $path, $body, $token, $decode_json = true, $content_type = 'application/json', $raw_body = false ) {
 		$url     = $this->base_url . $path;
 		$headers = array(
 			'Authorization: Bearer ' . $token,
-			'Content-Type: application/json',
+			'Content-Type: ' . $content_type,
 		);
-		$content = null === $body ? null : json_encode( $body );
+		$content = null === $body ? null : ( $raw_body ? (string) $body : json_encode( $body ) );
 		$context = stream_context_create(
 			array(
 				'http' => array(
@@ -248,6 +252,15 @@ class Client {
 		}
 
 		return is_array( $data ) ? $data : array();
+	}
+
+	private function encode_ndjson( $lines ) {
+		$encoded = array();
+		foreach ( $lines as $line ) {
+			$encoded[] = json_encode( $line );
+		}
+
+		return implode( "\n", $encoded ) . "\n";
 	}
 
 	private function request_headers( $method, $path, $body, $token ) {
