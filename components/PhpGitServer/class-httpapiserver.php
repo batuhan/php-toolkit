@@ -453,7 +453,7 @@ class HttpApiServer {
 				$pattern = $body['query']['pattern'] ?? null;
 			}
 			$pattern = $pattern ?? $body['query'] ?? $body['q'] ?? $body['pattern'] ?? $query['q'] ?? $query['pattern'] ?? '';
-			$this->json( $response, 200, $this->store->grep( $repo, $pattern, $options ) );
+			$this->json( $response, 200, $this->store->grep( $repo, $pattern, $options ), array( 'X-Cache' => 'MISS' ) );
 			return;
 		}
 		if ( 'archive' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
@@ -771,7 +771,7 @@ class HttpApiServer {
 		$response->send_header( 'Last-Modified', $file['lastModified'] );
 		$response->send_header( 'X-Blob-Sha', $file['blob_sha'] ?? $file['sha'] ?? '' );
 		$response->send_header( 'X-Last-Commit-Sha', $file['last_commit_sha'] ?? $file['commit_sha'] ?? '' );
-		if ( 206 === $status ) {
+		if ( 0 <= $content_end ) {
 			$response->send_header( 'Content-Range', 'bytes ' . $content_start . '-' . $content_end . '/' . strlen( $content ) );
 		}
 		$response->send_header( 'Content-Length', strlen( $body ) );
@@ -1097,10 +1097,13 @@ class HttpApiServer {
 		return in_array( $old_oid, $ancestors, true );
 	}
 
-	private function json( ResponseWriteStream $response, $status, $payload ) {
+	private function json( ResponseWriteStream $response, $status, $payload, $headers = array() ) {
 		$body = json_encode( $payload );
 		$response->send_http_code( $status );
 		$response->send_header( 'Content-Type', 'application/json' );
+		foreach ( $headers as $name => $value ) {
+			$response->send_header( $name, $value );
+		}
 		$response->send_header( 'Content-Length', strlen( $body ) );
 		$response->append_bytes( $body );
 		$response->close_writing();

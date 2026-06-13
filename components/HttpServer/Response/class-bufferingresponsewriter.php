@@ -30,10 +30,16 @@ class BufferingResponseWriter implements ResponseWriteStream {
 
 	public function close_writing(): void {
 		http_response_code( $this->http_code );
+		$has_content_length = false;
 		foreach ( $this->headers as $key => $value ) {
+			if ( 'content-length' === strtolower( (string) $key ) ) {
+				$has_content_length = true;
+			}
 			header( $key . ': ' . $value );
 		}
-		header( 'Content-Length: ' . strlen( $this->body ) );
+		if ( ! $has_content_length ) {
+			header( 'Content-Length: ' . strlen( $this->body ) );
+		}
 
 		echo $this->body;
 	}

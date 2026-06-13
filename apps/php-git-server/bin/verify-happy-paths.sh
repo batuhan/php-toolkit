@@ -23,6 +23,7 @@ tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
 api_coverage_file="$tmp_root/api-coverage.txt"
 api_response_file="$tmp_root/api-responses.txt"
 api_response_body_file="$tmp_root/api-response-bodies.ndjson"
+api_response_header_file="$tmp_root/api-response-headers.txt"
 cleanup() {
 	rm -rf "$tmp_root"
 }
@@ -193,6 +194,14 @@ record_api_response() {
 	local content_type=""
 	content_type="$(awk 'BEGIN{IGNORECASE=1} /^Content-Type:/ { sub(/\r$/, ""); sub(/^[^:]*:[[:space:]]*/, ""); sub(/;.*/, ""); print tolower($0); exit }' "$header_file")"
 	printf '%s\t%s\t%s\t%s\n' "$method" "$route" "$status" "$content_type" >> "$api_response_file"
+	awk -v method="$method" -v route="$route" -v status="$status" '
+		/^[[:alnum:]-]+:/ {
+			name = $0
+			sub(/\r$/, "", name)
+			sub(/:.*/, "", name)
+			print method "\t" route "\t" status "\t" tolower(name)
+		}
+	' "$header_file" >> "$api_response_header_file"
 	if [[ "$content_type" == "application/json" ]]; then
 		jq -cn \
 			--arg method "$method" \
@@ -217,6 +226,7 @@ verify_api_route_coverage() {
 	fi
 
 	verify_api_response_contracts
+	verify_api_response_headers
 	verify_api_response_body_contracts
 }
 
@@ -263,6 +273,43 @@ verify_api_response_contracts() {
 	if [[ -s "$invalid" ]]; then
 		echo "Happy-path verifier observed API responses outside the reference contract:" >&2
 		cat "$invalid" >&2
+		exit 1
+	fi
+}
+
+verify_api_response_headers() {
+	if [[ ! -s "$api_response_file" ]]; then
+		return
+	fi
+	local expected="$tmp_root/api-expected-response-headers.txt"
+	local observed="$tmp_root/api-observed-response-headers.txt"
+	local missing="$tmp_root/api-missing-response-headers.txt"
+	jq -r '
+		.[] as $operation
+		| $operation.responses[]
+		| .status as $status
+		| (.headers // [])[]
+		| [$operation.method, $operation.path, $status, ascii_downcase]
+		| @tsv
+	' "$app_dir/api-parity-contracts.json" | sort -u > "$expected"
+	sort -u "$api_response_header_file" > "$observed"
+	awk -F '\t' '
+		NR == FNR {
+			observed[$1 FS $2 FS $3 FS $4] = 1
+			observed_status[$1 FS $2 FS $3] = 1
+			next
+		}
+		{
+			status_key = $1 FS $2 FS $3
+			header_key = status_key FS $4
+			if ((status_key in observed_status) && !(header_key in observed)) {
+				print
+			}
+		}
+	' "$observed" "$expected" > "$missing"
+	if [[ -s "$missing" ]]; then
+		echo "Happy-path verifier observed API responses missing reference headers:" >&2
+		cat "$missing" >&2
 		exit 1
 	fi
 }
