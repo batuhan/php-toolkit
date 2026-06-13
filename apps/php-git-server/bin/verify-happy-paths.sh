@@ -1413,6 +1413,15 @@ lfs_oid="$(printf '%s' "$lfs_body" | sha256sum | awk '{print $1}')"
 	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
 grep -q "\"oid\":\"$lfs_oid\"" "$tmp_root/response.txt"
 
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-H 'X-Forwarded-Proto: https' \
+	-H 'X-Forwarded-Host: git.example.test' \
+	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
+[[ "$(json_value objects.0.actions.upload.href < "$tmp_root/response.txt")" == "https://git.example.test/$api_repo_id.git/info/lfs/objects/$lfs_oid" ]]
+
 printf '%s' "$lfs_body" > "$tmp_root/lfs-object.txt"
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/$lfs_oid" \
 	-u "auth:$key" \
