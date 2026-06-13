@@ -327,6 +327,15 @@ final class App {
 	private function logout(): void {
 		$_SESSION = [];
 		if (session_status() === PHP_SESSION_ACTIVE) {
+			$params = session_get_cookie_params();
+			setcookie(session_name(), '', [
+				'expires' => time() - 3600,
+				'path' => $params['path'] ?: '/admin',
+				'domain' => $params['domain'] ?: '',
+				'secure' => (bool) ($params['secure'] ?? false),
+				'httponly' => true,
+				'samesite' => $params['samesite'] ?? 'Lax',
+			]);
 			session_destroy();
 		}
 		$this->redirect('/admin');

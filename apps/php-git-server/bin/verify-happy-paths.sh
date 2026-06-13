@@ -358,6 +358,18 @@ grep -qi '^Content-Type: application/problem+json' "$problem_headers"
 [[ "$(json_value status < "$tmp_root/response.txt")" == "401" ]]
 [[ "$(json_value detail < "$tmp_root/response.txt")" == "missing token" ]]
 [[ "$(json_value error < "$tmp_root/response.txt")" == "missing token" ]]
+[[ "$(status_code "$base_url/admin/logout" -b "$admin_cookie")" == "405" ]]
+grep -q 'method_not_allowed' "$tmp_root/response.txt"
+[[ "$(curl -sS -D "$admin_headers" -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin/logout" -X POST --data-urlencode "_csrf=$admin_csrf")" == "303" ]]
+grep -qi 'Location: /admin' "$admin_headers"
+grep -qi 'Set-Cookie: PHPGITADMINSESSID=' "$admin_headers"
+grep -qi 'expires=' "$admin_headers"
+[[ "$(curl -sS -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin")" == "200" ]]
+grep -q 'action="/admin/login"' "$tmp_root/response.txt"
+if grep -q 'Create Git key' "$tmp_root/response.txt"; then
+	echo "admin dashboard remained accessible after logout" >&2
+	exit 1
+fi
 
 jwt_create_token="$(
 	dc exec -T -e PHP_GIT_SERVER_CREATE_REPO="$jwt_create_repo_id" app php -r '
