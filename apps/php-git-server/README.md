@@ -75,7 +75,7 @@ Verify the current tree and branch-only commits do not reintroduce legacy produc
 apps/php-git-server/bin/verify-naming-history.sh
 ```
 
-Verify the supported route manifest still matches the reference API's non-deprecated OpenAPI operations:
+Verify the supported route and contract manifests still match the reference API's non-deprecated OpenAPI operations:
 
 ```bash
 apps/php-git-server/bin/verify-openapi-parity.sh
