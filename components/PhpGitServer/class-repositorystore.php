@@ -558,14 +558,12 @@ class RepositoryStore {
 				continue;
 			}
 			$entry['line_number'] = $index + 1;
-			$entry['lineNumber']  = $index + 1;
 			$output[] = $entry;
 		}
 
 		return array(
 			'ref'        => $ref,
 			'path'       => $path,
-			'commitSha'  => $commit_sha,
 			'commit_sha' => $commit_sha,
 			'lines'      => $output,
 		);
@@ -845,31 +843,23 @@ class RepositoryStore {
 		}
 		$previous = $commit->parents[0] ?? null;
 
-		return array(
+		$entry = array(
 			'commit_sha'           => $commit_sha,
-			'commitSha'            => $commit_sha,
 			'original_line_number' => $line_number,
-			'originalLineNumber'   => $line_number,
 			'original_path'        => $path,
-			'originalPath'         => $path,
 			'author_name'          => $author['name'],
-			'authorName'           => $author['name'],
 			'author_email'         => $author['email'],
-			'authorEmail'          => $author['email'],
 			'author_time'          => $author_time,
-			'authorTime'           => $author_time,
-			'rawAuthorTime'        => $author_time,
 			'committer_name'       => $committer['name'],
-			'committerName'        => $committer['name'],
 			'committer_email'      => $committer['email'],
-			'committerEmail'       => $committer['email'],
 			'committer_time'       => $committer_time,
-			'committerTime'        => $committer_time,
-			'rawCommitterTime'     => $committer_time,
 			'summary'              => $summary,
-			'previous_commit_sha'  => $previous,
-			'previousCommitSha'    => $previous,
 		);
+		if ( null !== $previous ) {
+			$entry['previous_commit_sha'] = $previous;
+		}
+
+		return $entry;
 	}
 
 	private function resolve_blame_ranges( $lines, $options ) {
