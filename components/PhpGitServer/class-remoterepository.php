@@ -40,8 +40,20 @@ class RemoteRepository {
 		return $data;
 	}
 
+	public function update_repo( $updates ) {
+		return $this->update( $updates );
+	}
+
 	public function delete() {
 		return $this->client->delete_repo( $this->id );
+	}
+
+	public function delete_repo() {
+		return $this->delete();
+	}
+
+	public function unset_base_repo() {
+		return $this->client->request_repo( $this->id, 'POST', '/unset-base-repo', array(), array( 'repo:write' ) );
 	}
 
 	public function create_commit( $options ) {
@@ -92,12 +104,96 @@ class RemoteRepository {
 		return $this->client->request_repo( $this->id, 'POST', '/branches/' . rawurlencode( $options['sourceBranch'] ?? $options['source'] ) . '/merge', $options, array( 'git:write', 'git:read' ) );
 	}
 
+	public function get_branch_diff( $head, $base = null, $options = array() ) {
+		return $this->client->request_repo(
+			$this->id,
+			'GET',
+			'/branches/diff' . $this->query(
+				array_merge(
+					$options,
+					array_filter(
+						array(
+							'head' => $head,
+							'base' => $base,
+						),
+						static function ( $value ) {
+							return null !== $value;
+						}
+					)
+				)
+			)
+		);
+	}
+
 	public function list_commits( $options = array() ) {
 		return $this->client->request_repo( $this->id, 'GET', '/commits' . $this->query( $options ) );
 	}
 
-	public function get_commit( $ref ) {
-		return $this->client->request_repo( $this->id, 'GET', '/commits/' . rawurlencode( $ref ) );
+	public function get_commit( $ref, $options = array() ) {
+		return $this->client->request_repo( $this->id, 'GET', '/commits/' . rawurlencode( $ref ) . $this->query( $options ) );
+	}
+
+	public function get_commit_diff( $head, $base = null, $options = array() ) {
+		return $this->client->request_repo(
+			$this->id,
+			'GET',
+			'/diff' . $this->query(
+				array_merge(
+					$options,
+					array_filter(
+						array(
+							'head' => $head,
+							'base' => $base,
+						),
+						static function ( $value ) {
+							return null !== $value;
+						}
+					)
+				)
+			)
+		);
+	}
+
+	public function restore_commit( $sha, $branch = null, $options = array() ) {
+		return $this->client->request_repo(
+			$this->id,
+			'POST',
+			'/restore-commit',
+			array_merge(
+				$options,
+				array_filter(
+					array(
+						'commitSha'    => $sha,
+						'targetBranch' => $branch,
+					),
+					static function ( $value ) {
+						return null !== $value;
+					}
+				)
+			),
+			array( 'git:write', 'git:read' )
+		);
+	}
+
+	public function reset_commits( $sha, $branch = null, $options = array() ) {
+		return $this->client->request_repo(
+			$this->id,
+			'POST',
+			'/reset-commits',
+			array_merge(
+				$options,
+				array_filter(
+					array(
+						'commitSha'    => $sha,
+						'targetBranch' => $branch,
+					),
+					static function ( $value ) {
+						return null !== $value;
+					}
+				)
+			),
+			array( 'git:write', 'git:read' )
+		);
 	}
 
 	public function list_files( $options = array() ) {

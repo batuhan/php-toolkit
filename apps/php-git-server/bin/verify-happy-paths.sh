@@ -349,6 +349,7 @@ dc exec -T \
 	-e PHP_GIT_SERVER_SDK_BASE="$sdk_base_url" \
 	-e PHP_GIT_SERVER_SDK_REPO="$api_repo_id" \
 	-e PHP_GIT_SERVER_SDK_FORK="$fork_repo_id" \
+	-e PHP_GIT_SERVER_SDK_BASE_COMMIT="$commit_sha" \
 	app php <<'PHP'
 <?php
 require 'vendor/autoload.php';
@@ -411,6 +412,38 @@ $diff_result = $repo->create_commit_from_diff(
 	)
 );
 $assert( preg_match( '/^[0-9a-f]{40}$/', $diff_result['commitSha'] ?? '' ) === 1, 'SDK diff commit did not return a SHA' );
+$commit_diff = $repo->get_commit_diff( $diff_result['commitSha'] );
+$assert(
+	(bool) array_filter(
+		$commit_diff['files'] ?? array(),
+		static fn ( $entry ) => ( $entry['path'] ?? '' ) === 'docs/sdk-diff.txt'
+	),
+	'SDK commit diff did not include docs/sdk-diff.txt'
+);
+$branch_diff = $repo->get_branch_diff( 'main', 'feature' );
+$assert( ! empty( $branch_diff['files'] ?? array() ), 'SDK branch diff returned no files' );
+
+$repo->create_branch( array( 'targetBranch' => 'sdk-restore', 'baseRef' => 'main' ) );
+$restored = $repo->restore_commit(
+	getenv( 'PHP_GIT_SERVER_SDK_BASE_COMMIT' ),
+	'sdk-restore',
+	array(
+		'commitMessage' => 'sdk restore commit',
+		'author'        => array( 'name' => 'Codex', 'email' => 'codex@example.test' ),
+	)
+);
+$assert( preg_match( '/^[0-9a-f]{40}$/', $restored['commitSha'] ?? '' ) === 1, 'SDK restore commit did not return a SHA' );
+$restored_files = $repo->list_files( array( 'ref' => 'sdk-restore', 'path' => 'docs' ) );
+$assert(
+	! (bool) array_filter(
+		$restored_files['files'] ?? array(),
+		static fn ( $entry ) => ( $entry['path'] ?? '' ) === 'docs/sdk-diff.txt'
+	),
+	'SDK restore did not roll the restore branch back to the older tree'
+);
+$reset = $repo->reset_commits( $diff_result['commitSha'], 'sdk-restore' );
+$assert( ( $reset['commitSha'] ?? '' ) === $diff_result['commitSha'], 'SDK reset returned the wrong commit SHA' );
+$assert( ( $repo->get_file( 'docs/sdk-diff.txt', array( 'ref' => 'sdk-restore' ) )['content'] ?? '' ) === 'hello sdk diff', 'SDK reset branch did not expose the reset tree' );
 
 $ephemeral = $repo->create_commit_from_files(
 	array(
