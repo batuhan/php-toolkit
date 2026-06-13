@@ -500,6 +500,7 @@ class RepositoryStore {
 			throw new ApiError( 'head ref is required', 422 );
 		}
 		$repo     = $this->get_repo( $id );
+		$paths    = $this->diff_paths_from_options( $options );
 		$head_sha = $this->resolve_ref( $repo, $head, array( 'ephemeral' => $this->bool_option( $options, 'head_is_ephemeral' ) || $this->bool_option( $options, 'headIsEphemeral' ) || $this->bool_option( $options, 'ephemeral' ) ) );
 		if ( null === $base ) {
 			$commit = $repo->read_object( $head_sha )->as_commit();
@@ -508,13 +509,28 @@ class RepositoryStore {
 			$base_sha = $this->resolve_ref( $repo, $base, array( 'ephemeral' => $this->bool_option( $options, 'base_is_ephemeral' ) || $this->bool_option( $options, 'baseIsEphemeral' ) || $this->bool_option( $options, 'ephemeral_base' ) || $this->bool_option( $options, 'ephemeralBase' ) ) );
 		}
 		if ( Commit::is_null_hash( $base_sha ) ) {
+			$files = $this->list_files_recursive( $id, array_merge( $options, array( 'ref' => $head_sha, 'path' => '' ) ) );
+			if ( $this->has_path_filters( $paths ) ) {
+				$files = array_values(
+					array_filter(
+						$files,
+						function ( $entry ) use ( $paths ) {
+							return $this->path_matches_filters( $entry['path'] ?? '', $paths );
+						}
+					)
+				);
+			}
+
 			return array(
 				'base'  => $base_sha,
 				'head'  => $head_sha,
-				'files' => $this->list_files_recursive( $id, array( 'ref' => $head_sha ) ),
+				'files' => $files,
 			);
 		}
-		$diff = $repo->diff_commits( $head_sha, $base_sha, $options['path'] ?? '/' );
+		$diff = $repo->diff_commits( $head_sha, $base_sha, '/' );
+		if ( $this->has_path_filters( $paths ) ) {
+			$diff = $this->filter_diff_tree_by_paths( $diff, $paths );
+		}
 
 		return array(
 			'base'  => $base_sha,
@@ -1018,6 +1034,40 @@ class RepositoryStore {
 		return $all;
 	}
 
+	private function diff_paths_from_options( $options ) {
+		$values = array();
+		foreach ( array( 'path', 'paths' ) as $key ) {
+			if ( array_key_exists( $key, $options ) ) {
+				$this->collect_path_values( $options[ $key ], $values );
+			}
+		}
+		if ( empty( $values ) ) {
+			return array( '' );
+		}
+
+		$paths = array();
+		foreach ( $values as $path ) {
+			$path = trim( (string) $path, '/' );
+			if ( '' === $path || '.' === $path ) {
+				return array( '' );
+			}
+			$paths[] = $path;
+		}
+
+		return array_values( array_unique( $paths ) );
+	}
+
+	private function collect_path_values( $value, &$values ) {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $item ) {
+				$this->collect_path_values( $item, $values );
+			}
+			return;
+		}
+
+		$values[] = $value;
+	}
+
 	private function commit_record( GitRepository $repo, $sha ) {
 		$commit = $repo->read_object( $sha )->as_commit();
 
@@ -1051,6 +1101,59 @@ class RepositoryStore {
 		}
 
 		return $serialized;
+	}
+
+	private function filter_diff_tree_by_paths( $diff, $paths, $prefix = '' ) {
+		$filtered = array();
+		foreach ( $diff as $name => $entry ) {
+			$path = '' === $prefix ? $name : $prefix . '/' . $name;
+			if ( $this->path_matches_filters( $path, $paths ) ) {
+				$filtered[ $name ] = $entry;
+				continue;
+			}
+			if ( 'DELETE_PLACEHOLDER' === $entry ) {
+				continue;
+			}
+			if ( ! $this->path_has_descendant_filter( $path, $paths ) ) {
+				continue;
+			}
+			if ( isset( $entry->content ) && is_array( $entry->content ) && ! isset( $entry->content['type'] ) ) {
+				$child_content = $this->filter_diff_tree_by_paths( $entry->content, $paths, $path );
+				if ( ! empty( $child_content ) ) {
+					$filtered_entry = clone $entry;
+					$filtered_entry->content = $child_content;
+					$filtered[ $name ] = $filtered_entry;
+				}
+			}
+		}
+
+		return $filtered;
+	}
+
+	private function has_path_filters( $paths ) {
+		return ! ( 1 === count( $paths ) && '' === $paths[0] );
+	}
+
+	private function path_matches_filters( $path, $filters ) {
+		$path = trim( (string) $path, '/' );
+		foreach ( $filters as $filter ) {
+			if ( '' === $filter || $path === $filter || 0 === strpos( $path, $filter . '/' ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private function path_has_descendant_filter( $path, $filters ) {
+		$path = trim( (string) $path, '/' );
+		foreach ( $filters as $filter ) {
+			if ( '' !== $path && 0 === strpos( $filter, $path . '/' ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private function flatten_diff_tree( $diff, $prefix = '' ) {

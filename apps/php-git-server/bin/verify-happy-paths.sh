@@ -295,6 +295,22 @@ pack_commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 curl -sS -H "$auth_header" "$base_url/api/repos/$api_repo_id/file?path=docs/packed.txt" -o "$tmp_root/packed.txt"
 grep -q 'packed api' "$tmp_root/packed.txt"
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"commitMessage":"multi path diff commit","files":[{"path":"docs/filter-a.txt","content":"filter a"},{"path":"docs/filter-b.txt","content":"filter b"},{"path":"docs/filter-c.txt","content":"filter c"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+multi_path_diff_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$multi_path_diff_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/diff?head=$multi_path_diff_sha&path=docs/filter-a.txt&path=docs/filter-b.txt" -H "$auth_header")" == "200" ]]
+[[ "$(json_value files.0.path < "$tmp_root/response.txt")" == "docs/filter-a.txt" ]]
+[[ "$(json_value files.1.path < "$tmp_root/response.txt")" == "docs/filter-b.txt" ]]
+if grep -q 'filter-c.txt' "$tmp_root/response.txt"; then
+	echo "repeated diff path filter included an unrequested file" >&2
+	exit 1
+fi
+
 diff_payload='diff --git a/docs/diffed.txt b/docs/diffed.txt
 new file mode 100644
 --- /dev/null

@@ -47,8 +47,7 @@ class HttpApiServer {
 	private function handle_api_request( IncomingRequest $request, ResponseWriteStream $response ) {
 		$method = strtoupper( $request->method );
 		$path   = trim( $request->get_parsed_url()->pathname, '/' );
-		$query  = array();
-		parse_str( ltrim( $request->get_parsed_url()->search ?? '', '?' ), $query );
+		$query  = $this->parse_query_string( $request->get_parsed_url()->search ?? '' );
 		$body   = $this->json_body( $request );
 		$parts  = explode( '/', $path );
 		if ( 'api' === ( $parts[0] ?? '' ) ) {
@@ -513,6 +512,36 @@ class HttpApiServer {
 		}
 
 		return array( '_ndjson' => $lines );
+	}
+
+	private function parse_query_string( $search ) {
+		$raw = ltrim( (string) $search, '?' );
+		$query = array();
+		parse_str( $raw, $query );
+		if ( '' === $raw ) {
+			return $query;
+		}
+
+		$repeated = array();
+		foreach ( explode( '&', $raw ) as $pair ) {
+			if ( '' === $pair ) {
+				continue;
+			}
+			$parts = explode( '=', $pair, 2 );
+			$key   = rawurldecode( str_replace( '+', ' ', $parts[0] ) );
+			if ( '' === $key || false !== strpos( $key, '[' ) ) {
+				continue;
+			}
+			$value = rawurldecode( str_replace( '+', ' ', $parts[1] ?? '' ) );
+			$repeated[ $key ][] = $value;
+		}
+		foreach ( $repeated as $key => $values ) {
+			if ( count( $values ) > 1 ) {
+				$query[ $key ] = $values;
+			}
+		}
+
+		return $query;
 	}
 
 	private function stream_file( IncomingRequest $request, ResponseWriteStream $response, $repo, $path, $query, $headers_only ) {
