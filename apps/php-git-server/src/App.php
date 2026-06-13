@@ -152,7 +152,7 @@ final class App {
 			$bearer = trim($matches[1]);
 			$provisioningToken = $this->tokens->authenticate($bearer);
 			if ($provisioningToken === null && str_starts_with($bearer, 'csrt_')) {
-				$this->json(401, ['error' => 'invalid_token']);
+				$this->problemJson(401, 'invalid_token');
 				return;
 			}
 			if ($provisioningToken === null) {
@@ -647,6 +647,35 @@ final class App {
 		http_response_code($status);
 		header('Content-Type: application/json');
 		echo json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+	}
+
+	private function problemJson(int $status, string $detail, ?string $instance = null, array $extra = []): void {
+		$payload = $extra + [
+			'type' => 'about:blank',
+			'title' => $this->statusText($status),
+			'status' => $status,
+			'detail' => $detail,
+			'error' => $detail,
+		];
+		if ($instance !== null && $instance !== '') {
+			$payload['instance'] = $instance;
+		}
+		$this->json($status, $payload);
+	}
+
+	private function statusText(int $status): string {
+		return match ($status) {
+			400 => 'Bad Request',
+			401 => 'Unauthorized',
+			403 => 'Forbidden',
+			404 => 'Not Found',
+			409 => 'Conflict',
+			422 => 'Unprocessable Entity',
+			429 => 'Too Many Requests',
+			500 => 'Internal Server Error',
+			503 => 'Service Unavailable',
+			default => 'Error',
+		};
 	}
 
 	private function text(int $status, string $body, array $headers = []): void {

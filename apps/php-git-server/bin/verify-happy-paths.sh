@@ -187,7 +187,7 @@ record_api_response() {
 	local header_file="$4"
 	local route
 	route="$(api_route_for_url "$url")"
-	if [[ -z "$route" || "$status" != 2* ]]; then
+	if [[ -z "$route" ]]; then
 		return
 	fi
 	local content_type=""
@@ -227,7 +227,6 @@ verify_api_response_contracts() {
 	jq -r '
 		.[] as $operation
 		| $operation.responses[]
-		| select(.status | test("^2"))
 		| .status as $status
 		| if ((.contentTypes // []) | length) == 0 then
 			[$operation.method, $operation.path, $status, ""]
@@ -262,7 +261,7 @@ verify_api_response_contracts() {
 		}
 	' "$expected" "$actual" > "$invalid"
 	if [[ -s "$invalid" ]]; then
-		echo "Happy-path verifier observed API 2xx responses outside the reference contract:" >&2
+		echo "Happy-path verifier observed API responses outside the reference contract:" >&2
 		cat "$invalid" >&2
 		exit 1
 	fi
