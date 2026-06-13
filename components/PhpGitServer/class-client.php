@@ -84,6 +84,10 @@ class Client {
 		return $this->request( $method, '/repos/' . $this->repo_path_id( $repo_id ) . $path, $body, $this->generate_jwt( $repo_id, $scopes ), false );
 	}
 
+	public function request_repo_headers( $repo_id, $method, $path, $body = null, $scopes = array( 'git:read' ) ) {
+		return $this->request_headers( $method, '/repos/' . $this->repo_path_id( $repo_id ) . $path, $body, $this->generate_jwt( $repo_id, $scopes ) );
+	}
+
 	public function remote_url( $repo_id, $permissions = array( 'git:read', 'git:write' ), $ttl = 31536000, $options = array() ) {
 		if ( is_array( $permissions ) && $this->is_assoc( $permissions ) ) {
 			$options     = $permissions;
@@ -244,6 +248,64 @@ class Client {
 		}
 
 		return is_array( $data ) ? $data : array();
+	}
+
+	private function request_headers( $method, $path, $body, $token ) {
+		$url     = $this->base_url . $path;
+		$headers = array(
+			'Authorization: Bearer ' . $token,
+			'Content-Type: application/json',
+		);
+		$content = null === $body ? null : json_encode( $body );
+		$result = file_get_contents(
+			$url,
+			false,
+			stream_context_create(
+				array(
+					'http' => array(
+						'method'        => $method,
+						'header'        => implode( "\r\n", $headers ),
+						'content'       => $content,
+						'ignore_errors' => true,
+					),
+				)
+			)
+		);
+		$response_headers = $http_response_header ?? array();
+		$status = $this->status_code( $response_headers );
+		if ( $status < 200 || $status >= 300 ) {
+			$body = false === $result ? '' : (string) $result;
+			$data = '' === $body ? array() : json_decode( $body, true );
+			throw new ApiError( is_array( $data ) ? ( $data['error'] ?? 'api error' ) : 'api error', $status, is_array( $data ) ? $data : array() );
+		}
+
+		return $this->header_response( $status, $response_headers );
+	}
+
+	private function header_response( $status, $headers ) {
+		$response = array(
+			'status_code' => $status,
+			'headers'     => array(),
+		);
+		foreach ( $headers as $header ) {
+			$parts = explode( ':', $header, 2 );
+			if ( 2 !== count( $parts ) ) {
+				continue;
+			}
+			$name  = strtolower( trim( $parts[0] ) );
+			$value = trim( $parts[1] );
+			$response['headers'][ $name ] = $value;
+		}
+		foreach ( array( 'etag', 'last-modified', 'content-type', 'content-length', 'accept-ranges' ) as $name ) {
+			if ( isset( $response['headers'][ $name ] ) ) {
+				$response[ str_replace( '-', '_', $name ) ] = $response['headers'][ $name ];
+			}
+		}
+		if ( isset( $response['content_length'] ) ) {
+			$response['size'] = (int) $response['content_length'];
+		}
+
+		return $response;
 	}
 
 	private function status_code( $headers ) {

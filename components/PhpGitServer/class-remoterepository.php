@@ -215,7 +215,7 @@ class RemoteRepository {
 	}
 
 	public function head_file( $path, $options = array() ) {
-		return $this->client->request_repo( $this->id, 'GET', '/head-file' . $this->query( array_merge( $options, array( 'path' => $path ) ) ) );
+		return $this->client->request_repo_headers( $this->id, 'HEAD', '/file' . $this->query( array_merge( $options, array( 'path' => $path ) ) ) );
 	}
 
 	public function get_archive_stream( $options = array() ) {
