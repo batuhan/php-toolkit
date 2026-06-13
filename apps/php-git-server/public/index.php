@@ -16,7 +16,7 @@ if ($isAdminPath) {
 		'path' => '/admin',
 		'httponly' => true,
 		'samesite' => 'Lax',
-		'secure' => (($_SERVER['HTTPS'] ?? '') === 'on') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'),
+		'secure' => is_https_request(),
 	]);
 	session_start();
 }
@@ -26,3 +26,35 @@ $db = new Database($config);
 $db->migrate();
 
 (new App($config, $db))->handle();
+
+function is_https_request(): bool {
+	$proto = first_forwarded_header('HTTP_X_FORWARDED_PROTO') ?? forwarded_param('proto');
+
+	return (($_SERVER['HTTPS'] ?? '') === 'on') || strtolower((string) $proto) === 'https';
+}
+
+function first_forwarded_header(string $serverKey): ?string {
+	$value = $_SERVER[$serverKey] ?? null;
+	if (!is_string($value) || trim($value) === '') {
+		return null;
+	}
+
+	return trim(explode(',', $value, 2)[0], " \t\n\r\0\x0B\"");
+}
+
+function forwarded_param(string $name): ?string {
+	$forwarded = first_forwarded_header('HTTP_FORWARDED');
+	if ($forwarded === null) {
+		return null;
+	}
+	foreach (explode(';', $forwarded) as $part) {
+		[$key, $value] = array_pad(explode('=', trim($part), 2), 2, null);
+		if (strtolower((string) $key) !== strtolower($name) || $value === null) {
+			continue;
+		}
+
+		return trim($value, " \t\n\r\0\x0B\"");
+	}
+
+	return null;
+}

@@ -906,10 +906,72 @@ class HttpApiServer {
 
 	private function request_base_url( IncomingRequest $request ) {
 		$parts  = parse_url( $request->url );
-		$scheme = $request->get_header( 'x-forwarded-proto' ) ?? $parts['scheme'] ?? 'http';
-		$host   = $request->get_header( 'x-forwarded-host' ) ?? $request->get_header( 'host' ) ?? $parts['host'] ?? 'localhost';
+		$scheme = $this->first_forwarded_header( $request, 'x-forwarded-proto' )
+			?? $this->forwarded_param( $request, 'proto' )
+			?? $parts['scheme']
+			?? 'http';
+		$scheme = strtolower( $scheme );
+		if ( ! in_array( $scheme, array( 'http', 'https' ), true ) ) {
+			$scheme = $parts['scheme'] ?? 'http';
+		}
 
-		return rtrim( $scheme . '://' . $host, '/' );
+		$host = $this->first_forwarded_header( $request, 'x-forwarded-host' )
+			?? $this->forwarded_param( $request, 'host' )
+			?? $request->get_header( 'host' )
+			?? $parts['host']
+			?? 'localhost';
+		$host = $this->clean_forwarded_host( $host ) ?: 'localhost';
+		$port = $this->first_forwarded_header( $request, 'x-forwarded-port' );
+		if ( null !== $port && false === strpos( $host, ':' ) && ctype_digit( $port ) && ! $this->is_default_port( $scheme, $port ) ) {
+			$host .= ':' . $port;
+		}
+
+		$prefix = $this->first_forwarded_header( $request, 'x-forwarded-prefix' ) ?? '';
+		$prefix = '/' . trim( $prefix, '/' );
+		if ( '/' === $prefix ) {
+			$prefix = '';
+		}
+
+		return rtrim( $scheme . '://' . $host . $prefix, '/' );
+	}
+
+	private function first_forwarded_header( IncomingRequest $request, $name ) {
+		$value = $request->get_header( $name );
+		if ( ! is_string( $value ) || '' === trim( $value ) ) {
+			return null;
+		}
+
+		return trim( explode( ',', $value, 2 )[0], " \t\n\r\0\x0B\"" );
+	}
+
+	private function forwarded_param( IncomingRequest $request, $name ) {
+		$forwarded = $this->first_forwarded_header( $request, 'forwarded' );
+		if ( null === $forwarded ) {
+			return null;
+		}
+		foreach ( explode( ';', $forwarded ) as $part ) {
+			$pieces = array_pad( explode( '=', trim( $part ), 2 ), 2, null );
+			if ( strtolower( (string) $pieces[0] ) !== strtolower( $name ) || null === $pieces[1] ) {
+				continue;
+			}
+
+			return trim( $pieces[1], " \t\n\r\0\x0B\"" );
+		}
+
+		return null;
+	}
+
+	private function clean_forwarded_host( $host ) {
+		$host = trim( str_replace( array( "\r", "\n" ), '', (string) $host ), " \t\n\r\0\x0B\"" );
+		if ( '' === $host || false !== strpos( $host, '/' ) ) {
+			return '';
+		}
+
+		return $host;
+	}
+
+	private function is_default_port( $scheme, $port ) {
+		return ( 'https' === $scheme && '443' === $port ) || ( 'http' === $scheme && '80' === $port );
 	}
 
 	private function raw_request_path( IncomingRequest $request ) {

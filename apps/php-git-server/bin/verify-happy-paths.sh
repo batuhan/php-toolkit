@@ -343,6 +343,9 @@ grep -q 'admin_not_found' "$tmp_root/response.txt"
 : > "$admin_headers"
 [[ "$(curl -sS -D "$admin_headers" -o "$tmp_root/admin-forwarded.txt" -w '%{http_code}' -H 'X-Forwarded-Proto: https' "$base_url/admin")" == "200" ]]
 grep -qi 'Set-Cookie: PHPGITADMINSESSID=.*Secure' "$admin_headers"
+: > "$admin_headers"
+[[ "$(curl -sS -D "$admin_headers" -o "$tmp_root/admin-forwarded-standard.txt" -w '%{http_code}' -H 'Forwarded: for=127.0.0.1; proto=https; host=git.example.test' "$base_url/admin")" == "200" ]]
+grep -qi 'Set-Cookie: PHPGITADMINSESSID=.*Secure' "$admin_headers"
 [[ -n "$admin_csrf" ]]
 [[ "$(status_code "$base_url/admin/login" -b "$admin_cookie" -c "$admin_cookie" -X POST -d 'password=admin')" == "400" ]]
 grep -q 'admin_csrf_invalid' "$tmp_root/response.txt"
@@ -435,9 +438,11 @@ forwarded_create_token="$(
 	-H 'Content-Type: application/json' \
 	-H 'X-Forwarded-Proto: https' \
 	-H 'X-Forwarded-Host: git.example.test' \
+	-H 'X-Forwarded-Port: 8443' \
+	-H 'X-Forwarded-Prefix: /git' \
 	-d "{\"id\":\"$forwarded_repo_id\",\"default_branch\":\"main\"}")" == "200" ]]
 [[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$forwarded_repo_id" ]]
-[[ "$(json_value http_url < "$tmp_root/response.txt")" == "https://git.example.test/$forwarded_repo_id" ]]
+[[ "$(json_value http_url < "$tmp_root/response.txt")" == "https://git.example.test:8443/git/$forwarded_repo_id" ]]
 [[ "$(status_code "$base_url/api/repos/$forwarded_repo_id" -X DELETE -H "Authorization: Bearer $forwarded_create_token")" == "200" ]]
 
 key="$(
@@ -658,6 +663,22 @@ grep -q 'missing token' "$tmp_root/response.txt"
 jwt="$(json_value token < "$tmp_root/response.txt")"
 grep -q "\"ephemeral_remote_url\"" "$tmp_root/response.txt"
 grep -q "\"import_remote_url\"" "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-H 'Forwarded: for=127.0.0.1; proto=https; host=git.example.test:8443' \
+	-H 'X-Forwarded-Prefix: /git' \
+	-d "{\"repo\":\"$api_repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+proxy_remote_url="$(json_value remote_url < "$tmp_root/response.txt")"
+proxy_authenticated_remote_url="$(json_value authenticated_remote_url < "$tmp_root/response.txt")"
+proxy_ephemeral_remote_url="$(json_value ephemeral_remote_url < "$tmp_root/response.txt")"
+proxy_import_remote_url="$(json_value import_remote_url < "$tmp_root/response.txt")"
+[[ "$proxy_remote_url" == "https://git.example.test:8443/git/$api_repo_id" ]]
+[[ "$proxy_authenticated_remote_url" == https://t:*"@git.example.test:8443/git/$api_repo_id" ]]
+[[ "$proxy_ephemeral_remote_url" == https://t:*"@git.example.test:8443/git/$api_repo_id+ephemeral.git" ]]
+[[ "$proxy_import_remote_url" == https://t:*"@git.example.test:8443/git/$api_repo_id+import.git" ]]
 
 auth_header="Authorization: Bearer $jwt"
 [[ "$(status_code "$base_url/api/repos?q=$api_repo_id" -H "$auth_header")" == "200" ]]
@@ -1892,9 +1913,11 @@ grep -q "\"oid\":\"$lfs_oid\"" "$tmp_root/response.txt"
 	-H 'Content-Type: application/vnd.git-lfs+json' \
 	-H 'X-Forwarded-Proto: https' \
 	-H 'X-Forwarded-Host: git.example.test' \
+	-H 'X-Forwarded-Port: 8443' \
+	-H 'X-Forwarded-Prefix: /git' \
 	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
-[[ "$(json_value objects.0.actions.upload.href < "$tmp_root/response.txt")" == "https://git.example.test/$api_repo_id.git/info/lfs/objects/$lfs_oid" ]]
+[[ "$(json_value objects.0.actions.upload.href < "$tmp_root/response.txt")" == "https://git.example.test:8443/git/$api_repo_id.git/info/lfs/objects/$lfs_oid" ]]
 
 printf '%s' "$lfs_body" > "$tmp_root/lfs-object.txt"
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/$lfs_oid" \

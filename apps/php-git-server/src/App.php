@@ -130,7 +130,7 @@ final class App {
 
 	private function handlePhpGitServerApi(string $method): void {
 		$rawBody = file_get_contents('php://input');
-		$request = new IncomingRequest($this->requestBaseUrl() . ($_SERVER['REQUEST_URI'] ?? '/'), [
+		$request = new IncomingRequest($this->requestBaseUrl(false) . ($_SERVER['REQUEST_URI'] ?? '/'), [
 			'method' => $method,
 			'headers' => $this->requestHeaders(),
 		]);
@@ -192,7 +192,7 @@ final class App {
 		$repo = $this->repoFromGitHttpPath($path);
 		$scope = $this->scopeForGitHttpRequest($method, $originalUri, is_string($rawBody) ? $rawBody : '');
 		$authorization = $this->authorizationForGitForward($repo, $scope, $this->isLfsHttpPath($path));
-		$url = $this->requestBaseUrl() . $this->normalizeGitHttpUri($originalUri);
+		$url = $this->requestBaseUrl(false) . $this->normalizeGitHttpUri($originalUri);
 		$request = new IncomingRequest($url, [
 			'method' => $method,
 			'headers' => $this->requestHeaders($authorization),
@@ -227,7 +227,7 @@ final class App {
 		}
 		$this->json(200, $this->repos->remoteFor($repo, $requestedScopes, (int) ($body['ttl'] ?? 3600), [
 			'refPolicies' => $body['refPolicies'] ?? $body['ref_policies'] ?? null,
-		]));
+		], $this->requestBaseUrl()));
 	}
 
 	private function adminCreateToken(): void {
@@ -240,7 +240,7 @@ final class App {
 			$ttl > 0 ? $ttl : null
 		);
 		$prefix = substr(trim((string) ($_POST['repo_pattern'] ?? 'test/*')), 0, -1);
-		$remote = rtrim($this->config->publicBaseUrl, '/') . '/' . $prefix . 'repo-name';
+		$remote = $this->requestBaseUrl() . '/' . $prefix . 'repo-name';
 		$this->flash('Created key. Use username <code>auth</code>, password <code>' . $this->e($created['token']) . '</code>, and a remote like <code>' . $this->e($remote) . '</code>.');
 		$this->redirect('/admin');
 	}
@@ -250,7 +250,8 @@ final class App {
 			trim((string) ($_POST['repo_id'] ?? '')),
 			trim((string) ($_POST['default_branch'] ?? 'main'))
 		);
-		$this->flash('Created repo <code>' . $this->e((string) ($created['id'] ?? $created['repo_id'])) . '</code>. Remote: <code>' . $this->e($created['authenticated_remote_url']) . '</code>');
+		$remote = $this->repos->remoteFor((string) ($created['id'] ?? $created['repo_id']), ['git:read', 'git:write'], 3600, [], $this->requestBaseUrl());
+		$this->flash('Created repo <code>' . $this->e((string) ($created['id'] ?? $created['repo_id'])) . '</code>. Remote: <code>' . $this->e($remote['authenticated_remote_url']) . '</code>');
 		$this->redirect('/admin');
 	}
 
@@ -373,7 +374,7 @@ final class App {
 		}
 		$repoRows = '';
 		foreach ($repos as $repo) {
-			$remote = $this->repos->remoteFor((string) $repo['id']);
+			$remote = $this->repos->remoteFor((string) $repo['id'], ['git:read', 'git:write'], 3600, [], $this->requestBaseUrl());
 			$repoRows .= '<tr><td><code>' . $this->e((string) $repo['id']) . '</code></td><td>' . $this->e((string) $repo['default_branch']) . '</td><td><code>' . $this->e($remote['remote_url']) . '</code></td></tr>';
 		}
 
@@ -490,11 +491,81 @@ final class App {
 		return $headers;
 	}
 
-	private function requestBaseUrl(): string {
-		$scheme = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? (((($_SERVER['HTTPS'] ?? '') === 'on') ? 'https' : null) ?? parse_url($this->config->publicBaseUrl, PHP_URL_SCHEME) ?: 'http');
-		$host = $_SERVER['HTTP_X_FORWARDED_HOST'] ?? $_SERVER['HTTP_HOST'] ?? parse_url($this->config->publicBaseUrl, PHP_URL_HOST) ?: 'localhost';
+	private function requestBaseUrl(bool $includePrefix = true): string {
+		$configParts = parse_url($this->config->publicBaseUrl) ?: [];
+		$scheme = $this->firstForwardedHeader('HTTP_X_FORWARDED_PROTO')
+			?? $this->forwardedParam('proto')
+			?? ((($_SERVER['HTTPS'] ?? '') === 'on') ? 'https' : null)
+			?? (isset($configParts['scheme']) ? (string) $configParts['scheme'] : 'http');
+		$scheme = strtolower($scheme);
+		if (!in_array($scheme, ['http', 'https'], true)) {
+			$scheme = isset($configParts['scheme']) ? (string) $configParts['scheme'] : 'http';
+		}
 
-		return rtrim($scheme . '://' . $host, '/');
+		$configHost = isset($configParts['host']) ? (string) $configParts['host'] : 'localhost';
+		if (isset($configParts['port'])) {
+			$configHost .= ':' . (int) $configParts['port'];
+		}
+		$host = $this->firstForwardedHeader('HTTP_X_FORWARDED_HOST')
+			?? $this->forwardedParam('host')
+			?? ($_SERVER['HTTP_HOST'] ?? null)
+			?? $configHost;
+		$host = $this->cleanForwardedHost((string) $host) ?: $configHost;
+		$port = $this->firstForwardedHeader('HTTP_X_FORWARDED_PORT');
+		if ($port !== null && !str_contains($host, ':') && ctype_digit($port) && !$this->isDefaultPort($scheme, $port)) {
+			$host .= ':' . $port;
+		}
+
+		$prefix = '';
+		if ($includePrefix) {
+			$prefix = $this->firstForwardedHeader('HTTP_X_FORWARDED_PREFIX')
+				?? (isset($configParts['path']) ? (string) $configParts['path'] : '');
+			$prefix = '/' . trim($prefix, '/');
+			if ($prefix === '/') {
+				$prefix = '';
+			}
+		}
+
+		return rtrim($scheme . '://' . $host . $prefix, '/');
+	}
+
+	private function firstForwardedHeader(string $serverKey): ?string {
+		$value = $_SERVER[$serverKey] ?? null;
+		if (!is_string($value) || trim($value) === '') {
+			return null;
+		}
+
+		return trim(explode(',', $value, 2)[0], " \t\n\r\0\x0B\"");
+	}
+
+	private function forwardedParam(string $name): ?string {
+		$forwarded = $this->firstForwardedHeader('HTTP_FORWARDED');
+		if ($forwarded === null) {
+			return null;
+		}
+		foreach (explode(';', $forwarded) as $part) {
+			[$key, $value] = array_pad(explode('=', trim($part), 2), 2, null);
+			if (strtolower((string) $key) !== strtolower($name) || $value === null) {
+				continue;
+			}
+
+			return trim($value, " \t\n\r\0\x0B\"");
+		}
+
+		return null;
+	}
+
+	private function cleanForwardedHost(string $host): string {
+		$host = trim(str_replace(["\r", "\n"], '', $host), " \t\n\r\0\x0B\"");
+		if ($host === '' || str_contains($host, '/')) {
+			return '';
+		}
+
+		return $host;
+	}
+
+	private function isDefaultPort(string $scheme, string $port): bool {
+		return ($scheme === 'https' && $port === '443') || ($scheme === 'http' && $port === '80');
 	}
 
 	private function isGitHttpPath(string $path): bool {

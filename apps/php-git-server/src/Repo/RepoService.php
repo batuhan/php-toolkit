@@ -62,10 +62,10 @@ final class RepoService {
 			->fetchAll();
 	}
 
-	public function remoteFor(string $repo, array $scopes = ['git:read', 'git:write'], int $ttlSeconds = 3600, array $options = []): array {
+	public function remoteFor(string $repo, array $scopes = ['git:read', 'git:write'], int $ttlSeconds = 3600, array $options = [], ?string $baseUrl = null): array {
 		RepoPattern::assertRepoId($repo);
 		$token = $this->jwt->repoToken($repo, $scopes, $ttlSeconds, $options);
-		$parts = parse_url($this->config->publicBaseUrl);
+		$parts = parse_url(rtrim($baseUrl ?? $this->config->publicBaseUrl, '/'));
 		$scheme = $parts['scheme'] ?? 'http';
 		$host = $parts['host'] ?? 'localhost';
 		$port = isset($parts['port']) ? ':' . $parts['port'] : '';
