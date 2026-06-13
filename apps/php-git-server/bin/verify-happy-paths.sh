@@ -519,6 +519,13 @@ grep -q 'packed api' "$tmp_root/packed.txt"
 multi_path_diff_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$multi_path_diff_sha" =~ ^[0-9a-f]{40}$ ]]
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits?path=docs/filter-a.txt" -H "$auth_header")" == "200" ]]
+grep -q "$multi_path_diff_sha" "$tmp_root/response.txt"
+if grep -q "$commit_sha" "$tmp_root/response.txt"; then
+	echo "path-filtered commit history included an unrelated commit" >&2
+	exit 1
+fi
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/diff?head=$multi_path_diff_sha&path=docs/filter-a.txt&path=docs/filter-b.txt" -H "$auth_header")" == "200" ]]
 [[ "$(json_value files.0.path < "$tmp_root/response.txt")" == "docs/filter-a.txt" ]]
 [[ "$(json_value files.1.path < "$tmp_root/response.txt")" == "docs/filter-b.txt" ]]
@@ -588,6 +595,7 @@ dc exec -T \
 	-e PHP_GIT_SERVER_SDK_REPO="$api_repo_id" \
 	-e PHP_GIT_SERVER_SDK_FORK="$fork_repo_id" \
 	-e PHP_GIT_SERVER_SDK_BASE_COMMIT="$commit_sha" \
+	-e PHP_GIT_SERVER_SDK_PATH_COMMIT="$multi_path_diff_sha" \
 	app php <<'PHP'
 <?php
 require 'vendor/autoload.php';
@@ -671,6 +679,10 @@ $assert(
 	),
 	'SDK metadata listing did not include docs/hello.txt'
 );
+$path_commits = $repo->list_commits( array( 'path' => 'docs/filter-a.txt' ) );
+$path_commit_shas = array_column( $path_commits['commits'] ?? array(), 'sha' );
+$assert( in_array( getenv( 'PHP_GIT_SERVER_SDK_PATH_COMMIT' ), $path_commit_shas, true ), 'SDK path-filtered history omitted the matching commit' );
+$assert( ! in_array( getenv( 'PHP_GIT_SERVER_SDK_BASE_COMMIT' ), $path_commit_shas, true ), 'SDK path-filtered history included an unrelated commit' );
 $blame = $repo->get_blame( array( 'path' => 'docs/blame.txt', 'range' => '2,+1' ) );
 $assert( ( $blame['lines'][0]['author_name'] ?? '' ) === 'Beta Author', 'SDK blame did not return historical author' );
 $archive = $repo->get_archive_stream( array( 'include_globs' => array( 'docs/**' ) ) );

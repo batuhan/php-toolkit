@@ -361,9 +361,13 @@ class RepositoryStore {
 		$branch = $options['branch'] ?? $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
 		$head   = $this->resolve_ref( $repo, $branch, $options );
 		$shas   = Commit::is_null_hash( $head ) ? array() : array_merge( array( $head ), $repo->get_ancestors_hashes( array( 'commit_hash' => $head, 'on_missing' => 'return-early' ) ) );
+		$path   = $this->commit_history_path_filter( $options );
 		$commits = array();
 		foreach ( array_unique( $shas ) as $sha ) {
 			if ( Commit::is_null_hash( $sha ) || ! $repo->has_object( $sha ) ) {
+				continue;
+			}
+			if ( null !== $path && ! $this->commit_touches_path( $repo, $sha, $path ) ) {
 				continue;
 			}
 			$commits[] = $this->commit_record( $repo, $sha );
@@ -1498,6 +1502,48 @@ class RepositoryStore {
 			'parents'   => $commit->parents,
 			'tree'      => $commit->tree,
 		);
+	}
+
+	private function commit_history_path_filter( $options ) {
+		$path = $options['path'] ?? null;
+		if ( is_array( $path ) ) {
+			$path = reset( $path );
+		}
+		if ( null === $path ) {
+			return null;
+		}
+		$path = trim( (string) $path, '/' );
+		if ( '' === $path || '.' === $path ) {
+			return null;
+		}
+
+		return $path;
+	}
+
+	private function commit_touches_path( GitRepository $repo, $sha, $path ) {
+		$commit      = $repo->read_object( $sha )->as_commit();
+		$current_oid = $this->path_oid_at_commit( $repo, $sha, $path );
+		if ( empty( $commit->parents ) ) {
+			return null !== $current_oid;
+		}
+		foreach ( $commit->parents as $parent_sha ) {
+			$parent_oid = $this->path_oid_at_commit( $repo, $parent_sha, $path );
+			if ( $parent_oid !== $current_oid ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private function path_oid_at_commit( GitRepository $repo, $sha, $path ) {
+		try {
+			return $repo->find_hash_by_path( $path, $sha );
+		} catch ( GitException $e ) {
+			unset( $e );
+
+			return null;
+		}
 	}
 
 	private function serialize_diff_tree( $diff ) {
