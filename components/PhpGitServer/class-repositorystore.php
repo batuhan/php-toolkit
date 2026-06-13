@@ -1010,26 +1010,99 @@ class RepositoryStore {
 	}
 
 	public function grep( $id, $pattern, $options = array() ) {
-		$files   = $this->list_files_recursive( $id, $options );
-		$matches = array();
+		$query          = is_array( $options['query'] ?? null ) ? $options['query'] : array();
+		$pattern        = (string) ( $query['pattern'] ?? $pattern );
+		$case_sensitive = array_key_exists( 'case_sensitive', $query ) ? $this->value_to_bool( $query['case_sensitive'] ) : true;
+		$ref            = $options['ref'] ?? $options['rev'] ?? $this->read_metadata( $id )['default_branch'];
+		$repo           = $this->get_repo( $id );
+		$commit_sha     = $this->resolve_ref( $repo, $ref, $options );
+		$context        = is_array( $options['context'] ?? null ) ? $options['context'] : array();
+		$before         = max( 0, (int) ( $context['before'] ?? 0 ) );
+		$after          = max( 0, (int) ( $context['after'] ?? 0 ) );
+		$file_filters   = is_array( $options['file_filters'] ?? null ) ? $options['file_filters'] : array();
+		$paths          = isset( $options['paths'] ) && is_array( $options['paths'] ) ? $options['paths'] : array();
+		$limits         = is_array( $options['limits'] ?? null ) ? $options['limits'] : array();
+		$max_lines      = min( 2000, max( 1, (int) ( $limits['max_lines'] ?? 2000 ) ) );
+		$max_per_file   = max( 1, (int) ( $limits['max_matches_per_file'] ?? 200 ) );
+		$regex          = $this->grep_regex( $pattern, $case_sensitive );
+		$files          = $this->list_files_recursive( $id, array_merge( $options, array( 'ref' => $ref ) ) );
+		$matches        = array();
+		$total_lines    = 0;
 		foreach ( $files as $file ) {
 			if ( 'blob' !== $file['type'] ) {
 				continue;
 			}
-			$content = $this->get_file( $id, $file['path'], $options )['content'];
+			$path = $file['path'];
+			if ( ! empty( $paths ) && ! $this->path_matches_filters( $path, $paths ) ) {
+				continue;
+			}
+			if ( ! $this->path_allowed_by_globs( $path, $file_filters['include_globs'] ?? array(), $file_filters['exclude_globs'] ?? array() ) ) {
+				continue;
+			}
+			if ( ! $this->path_allowed_by_extensions( $path, $file_filters['extension_filters'] ?? array() ) ) {
+				continue;
+			}
+			$content = $this->get_file( $id, $path, array_merge( $options, array( 'ref' => $ref ) ) )['content'];
 			$lines   = preg_split( "/\r\n|\n|\r/", $content );
+			$file_lines = array();
+			$seen       = array();
+			$file_matches = 0;
 			foreach ( $lines as $index => $line ) {
-				if ( @preg_match( '/' . str_replace( '/', '\\/', $pattern ) . '/', $line ) ) {
-					$matches[] = array(
-						'path'   => $file['path'],
-						'line'   => $index + 1,
-						'match'  => $line,
+				if ( ! preg_match( $regex, $line ) ) {
+					continue;
+				}
+				if ( $file_matches >= $max_per_file || $total_lines >= $max_lines ) {
+					break;
+				}
+				++$file_matches;
+				$start = max( 0, $index - $before );
+				$end   = min( count( $lines ) - 1, $index + $after );
+				for ( $line_index = $start; $line_index <= $end; ++$line_index ) {
+					if ( isset( $seen[ $line_index ] ) || $total_lines >= $max_lines ) {
+						continue;
+					}
+					$seen[ $line_index ] = true;
+					++$total_lines;
+					$file_lines[] = array(
+						'line_number' => $line_index + 1,
+						'text'        => $lines[ $line_index ],
+						'type'        => $line_index === $index ? 'match' : 'context',
 					);
 				}
 			}
+			if ( ! empty( $file_lines ) ) {
+				usort(
+					$file_lines,
+					static function ( $a, $b ) {
+						return $a['line_number'] <=> $b['line_number'];
+					}
+				);
+				$matches[] = array(
+					'path'  => $path,
+					'lines' => $file_lines,
+				);
+			}
+			if ( $total_lines >= $max_lines ) {
+				break;
+			}
 		}
 
-		return $this->paginate( 'matches', $matches, $options );
+		$pagination = is_array( $options['pagination'] ?? null ) ? $options['pagination'] : array();
+		$page       = $this->strict_page( $matches, array_merge( $options, $pagination ) );
+
+		return array(
+			'query'       => array(
+				'pattern'        => $pattern,
+				'case_sensitive' => $case_sensitive,
+			),
+			'repo'        => array(
+				'ref'    => $ref,
+				'commit' => $commit_sha,
+			),
+			'matches'     => $page['items'],
+			'next_cursor' => $page['next_cursor'],
+			'has_more'    => $page['has_more'],
+		);
 	}
 
 	public function merge_branch( $id, $source, $target, $options = array() ) {
@@ -2093,11 +2166,32 @@ class RepositoryStore {
 		return $included;
 	}
 
-	private function bool_option( $options, $key ) {
-		if ( ! array_key_exists( $key, $options ) ) {
-			return false;
+	private function path_allowed_by_extensions( $path, $extensions ) {
+		if ( ! is_array( $extensions ) || empty( $extensions ) ) {
+			return true;
 		}
-		$value = $options[ $key ];
+		$path_extension = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
+		foreach ( $extensions as $extension ) {
+			$extension = strtolower( ltrim( (string) $extension, '.' ) );
+			if ( $extension === $path_extension ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private function grep_regex( $pattern, $case_sensitive ) {
+		$flags = $case_sensitive ? '' : 'i';
+		$regex = '/' . str_replace( '/', '\\/', (string) $pattern ) . '/' . $flags;
+		if ( false !== @preg_match( $regex, '' ) ) {
+			return $regex;
+		}
+
+		return '/' . preg_quote( (string) $pattern, '/' ) . '/' . $flags;
+	}
+
+	private function value_to_bool( $value ) {
 		if ( is_bool( $value ) ) {
 			return $value;
 		}
@@ -2106,6 +2200,14 @@ class RepositoryStore {
 		}
 
 		return (bool) $value;
+	}
+
+	private function bool_option( $options, $key ) {
+		if ( ! array_key_exists( $key, $options ) ) {
+			return false;
+		}
+
+		return $this->value_to_bool( $options[ $key ] );
 	}
 
 	private function should_push_upstream( $base_repo ) {
@@ -2388,20 +2490,25 @@ class RepositoryStore {
 	}
 
 	private function strict_paginate( $key, $items, $options ) {
+		$page = $this->strict_page( $items, $options );
+
+		return array(
+			$key        => $page['items'],
+			'has_more' => $page['has_more'],
+		) + ( null === $page['next_cursor'] ? array() : array( 'next_cursor' => $page['next_cursor'] ) );
+	}
+
+	private function strict_page( $items, $options ) {
 		$limit  = min( 100, max( 1, (int) ( $options['limit'] ?? 20 ) ) );
 		$cursor = (int) ( $options['cursor'] ?? 0 );
 		$page   = array_slice( $items, $cursor, $limit );
 		$next   = $cursor + count( $page );
 		$has_more = $next < count( $items );
-		$response = array(
-			$key        => $page,
+		return array(
+			'items'       => $page,
 			'has_more' => $has_more,
+			'next_cursor' => $has_more ? (string) $next : null,
 		);
-		if ( $has_more ) {
-			$response['next_cursor'] = (string) $next;
-		}
-
-		return $response;
 	}
 
 	private function files_response( $files, $ref, $options ) {

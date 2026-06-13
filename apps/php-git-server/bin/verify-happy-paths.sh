@@ -678,8 +678,22 @@ grep -qi 'content-range: bytes 0-4/' "$tmp_root/response.txt"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
-	-d '{"query":"hello"}')" == "200" ]]
-grep -q 'hello api' "$tmp_root/response.txt"
+	-d '{"rev":"main","query":{"pattern":"hello","case_sensitive":true},"context":{"before":0,"after":0},"paths":["docs"],"file_filters":{"include_globs":["docs/**"],"extension_filters":[".txt"]},"pagination":{"limit":10}}')" == "200" ]]
+[[ "$(json_value query.pattern < "$tmp_root/response.txt")" == "hello" ]]
+[[ "$(json_value query.case_sensitive < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(json_value repo.ref < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(json_value repo.commit < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_value matches.0.path < "$tmp_root/response.txt")" == "docs/hello.txt" ]]
+[[ "$(json_value matches.0.lines.0.line_number < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(json_value matches.0.lines.0.text < "$tmp_root/response.txt")" == "hello api" ]]
+[[ "$(json_value matches.0.lines.0.type < "$tmp_root/response.txt")" == "match" ]]
+[[ "$(json_has_field next_cursor < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(json_value has_more < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field items < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field nextCursor < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field hasMore < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field matches.0 line < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field matches.0 match < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
 	-X POST \

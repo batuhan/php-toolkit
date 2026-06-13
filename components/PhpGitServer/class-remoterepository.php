@@ -225,7 +225,13 @@ class RemoteRepository {
 	}
 
 	public function grep( $pattern, $options = array() ) {
-		return $this->client->request_repo( $this->id, 'GET', '/grep' . $this->query( array_merge( $options, array( 'pattern' => $pattern ) ) ) );
+		$query = $options['query'] ?? array();
+		if ( ! is_array( $query ) ) {
+			$query = array();
+		}
+		$query['pattern'] = $pattern;
+
+		return $this->client->request_repo( $this->id, 'POST', '/grep', array_merge( $options, array( 'query' => $query ) ) );
 	}
 
 	public function create_tag( $options ) {

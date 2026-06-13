@@ -320,7 +320,13 @@ class HttpApiServer {
 			return;
 		}
 		if ( 'grep' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
-			$this->json( $response, 200, $this->store->grep( $repo, $body['query'] ?? $body['q'] ?? $body['pattern'] ?? $query['q'] ?? $query['pattern'] ?? '', array_merge( $query, $body ) ) );
+			$options = array_merge( $query, $body );
+			$pattern = null;
+			if ( isset( $body['query'] ) && is_array( $body['query'] ) ) {
+				$pattern = $body['query']['pattern'] ?? null;
+			}
+			$pattern = $pattern ?? $body['query'] ?? $body['q'] ?? $body['pattern'] ?? $query['q'] ?? $query['pattern'] ?? '';
+			$this->json( $response, 200, $this->store->grep( $repo, $pattern, $options ) );
 			return;
 		}
 		if ( 'archive' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
