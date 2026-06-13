@@ -22,9 +22,9 @@ final class RepoService {
 		$this->store = new RepositoryStore($this->config->dataDir . '/repositories');
 	}
 
-	public function create(string $id, string $defaultBranch = 'main'): array {
+	public function create(string $id, string $defaultBranch = 'main', array $options = []): array {
 		RepoPattern::assertRepoId($id);
-		$record = $this->store->create_repo($id, ['default_branch' => $defaultBranch]);
+		$record = $this->store->create_repo($id, $options + ['default_branch' => $defaultBranch]);
 		$this->remember($id, $defaultBranch);
 
 		return $this->withRemote($record);
@@ -68,6 +68,8 @@ final class RepoService {
 		$port = isset($parts['port']) ? ':' . $parts['port'] : '';
 		$basePath = rtrim((string) ($parts['path'] ?? ''), '/');
 		$repoPath = $basePath . '/' . str_replace('%2F', '/', rawurlencode($repo));
+		$ephemeralRepoPath = $repoPath . '+ephemeral';
+		$importRepoPath = $repoPath . '+import';
 
 		return [
 			'token' => $token,
@@ -75,6 +77,8 @@ final class RepoService {
 			'authenticated_remote_url' => $scheme . '://t:' . rawurlencode($token) . '@' . $host . $port . $repoPath,
 			'jwt_remote_url' => $scheme . '://t:' . rawurlencode($token) . '@' . $host . $port . $repoPath,
 			'key_remote_url' => $scheme . '://auth@' . $host . $port . $repoPath,
+			'ephemeral_remote_url' => $scheme . '://t:' . rawurlencode($token) . '@' . $host . $port . $ephemeralRepoPath . '.git',
+			'import_remote_url' => $scheme . '://t:' . rawurlencode($token) . '@' . $host . $port . $importRepoPath . '.git',
 		];
 	}
 

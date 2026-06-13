@@ -7,6 +7,7 @@ app_dir="$(pwd)"
 base_url="${PHP_GIT_SERVER_BASE_URL:-http://127.0.0.1:8080}"
 repo_id="e2e/git-cli-$(date +%s)-$$"
 api_repo_id="e2e/api-$(date +%s)-$$"
+fork_repo_id="e2e/fork-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
 cleanup() {
 	rm -rf "$tmp_root"
@@ -115,6 +116,15 @@ if GIT_TERMINAL_PROMPT=0 git push protected main >"$tmp_root/protected-push.log"
 fi
 grep -q 'ref policy rejected push' "$tmp_root/protected-push.log"
 
+git remote add ephemeral "${base_url/http:\/\//http:\/\/auth:$key@}/$repo_id+ephemeral.git"
+GIT_TERMINAL_PROMPT=0 git push ephemeral HEAD:refs/heads/scratch-git >/dev/null
+GIT_TERMINAL_PROMPT=0 git ls-remote ephemeral refs/heads/scratch-git > "$tmp_root/ephemeral-refs.txt"
+grep -q 'refs/heads/scratch-git' "$tmp_root/ephemeral-refs.txt"
+if GIT_TERMINAL_PROMPT=0 git ls-remote origin refs/heads/scratch-git | grep -q 'refs/heads/scratch-git'; then
+	echo "ephemeral branch leaked into default namespace" >&2
+	exit 1
+fi
+
 cd "$tmp_root"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id")" == "401" ]]
@@ -133,6 +143,8 @@ grep -q "\"id\": \"$api_repo_id\"" "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d "{\"repo\":\"$api_repo_id\",\"scopes\":[\"repo:write\",\"org:read\",\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
 jwt="$(json_value token < "$tmp_root/response.txt")"
+grep -q "\"ephemeral_remote_url\"" "$tmp_root/response.txt"
+grep -q "\"import_remote_url\"" "$tmp_root/response.txt"
 
 auth_header="Authorization: Bearer $jwt"
 [[ "$(status_code "$base_url/api/repos?q=$api_repo_id" -H "$auth_header")" == "200" ]]
@@ -148,6 +160,35 @@ auth_header="Authorization: Bearer $jwt"
 	-d '{"commitMessage":"api commit","files":[{"path":"docs/hello.txt","content":"hello api"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$api_repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600,\"refPolicies\":[{\"pattern\":\"main\",\"ops\":[\"no-push\"]}]}")" == "200" ]]
+protected_api_jwt="$(json_value token < "$tmp_root/response.txt")"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "Authorization: Bearer $protected_api_jwt" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"main","commitMessage":"blocked rest commit","files":[{"path":"blocked.txt","content":"no"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "403" ]]
+grep -q 'ref policy rejected push' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$fork_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"operation\":\"fork\",\"id\":\"$api_repo_id\",\"ref\":\"main\"}}")" == "201" ]]
+
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$fork_repo_id\",\"scopes\":[\"repo:write\",\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+fork_jwt="$(json_value token < "$tmp_root/response.txt")"
+fork_auth_header="Authorization: Bearer $fork_jwt"
+[[ "$(status_code "$base_url/api/repos/$fork_repo_id/files?path=docs/hello.txt" -H "$fork_auth_header")" == "200" ]]
+grep -q 'hello api' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" -H "$auth_header")" == "200" ]]
 grep -q "$commit_sha" "$tmp_root/response.txt"
@@ -180,6 +221,36 @@ grep -q 'hello api' "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d '{"targetBranch":"feature","baseRef":"main"}')" == "201" ]]
 grep -q '"name":"feature"' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"scratch","target_is_ephemeral":true,"baseBranch":"main","commitMessage":"ephemeral api commit","files":[{"path":"docs/ephemeral.txt","content":"hello ephemeral"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+ephemeral_commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$ephemeral_commit_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs/ephemeral.txt&ref=scratch&ephemeral=true" -H "$auth_header")" == "200" ]]
+grep -q 'hello ephemeral' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches?ephemeral=true" -H "$auth_header")" == "200" ]]
+grep -q 'scratch' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" -H "$auth_header")" == "200" ]]
+if grep -q 'scratch' "$tmp_root/response.txt"; then
+	echo "REST ephemeral branch leaked into default branch list" >&2
+	exit 1
+fi
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/promote-ephemeral-branch" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"source_branch":"scratch","target_branch":"scratch-promoted"}')" == "200" ]]
+grep -q 'scratch-promoted' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs/ephemeral.txt&ref=scratch-promoted" -H "$auth_header")" == "200" ]]
+grep -q 'hello ephemeral' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" -H "$auth_header")" == "200" ]]
 grep -q 'feature' "$tmp_root/response.txt"
@@ -227,6 +298,16 @@ diff_commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$diff_commit_sha" =~ ^[0-9a-f]{40}$ ]]
 curl -sS -H "$auth_header" "$base_url/api/repos/$api_repo_id/file?path=docs/diffed.txt" -o "$tmp_root/diffed.txt"
 grep -q 'hello diff' "$tmp_root/diffed.txt"
+
+[[ "$(status_code "$base_url/api/repos/$fork_repo_id/pull-upstream" \
+	-X POST \
+	-H "$fork_auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"ref":"main"}')" == "202" ]]
+grep -q '"status":"synced"' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$fork_repo_id/files?path=docs/diffed.txt" -H "$fork_auth_header")" == "200" ]]
+grep -q 'hello diff' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/blame?path=docs/diffed.txt" -H "$auth_header")" == "200" ]]
 grep -q 'hello diff' "$tmp_root/response.txt"

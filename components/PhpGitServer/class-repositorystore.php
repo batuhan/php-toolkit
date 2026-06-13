@@ -24,12 +24,16 @@ class RepositoryStore {
 			throw new ApiError( 'repository already exists', 409 );
 		}
 		$this->ensure_dir( $repo_path );
-		$default_branch = $options['default_branch'] ?? 'main';
+		$default_branch = $options['default_branch'] ?? $options['defaultBranch'] ?? 'main';
+		$base_repo      = $options['base_repo'] ?? $options['baseRepo'] ?? null;
 		$repo           = new GitRepository(
 			LocalFilesystem::create( $repo_path . '/git' ),
 			array( 'default_branch' => $default_branch )
 		);
 		$repo->set_branch_tip( 'HEAD', 'ref: refs/heads/' . $default_branch );
+		if ( is_array( $base_repo ) && $this->is_internal_fork( $base_repo ) ) {
+			$this->fork_internal_repo( $id, $repo, $base_repo, $default_branch );
+		}
 		$this->write_metadata(
 			$id,
 			array(
@@ -37,7 +41,7 @@ class RepositoryStore {
 				'default_branch' => $default_branch,
 				'created_at'     => gmdate( 'c' ),
 				'updated_at'     => gmdate( 'c' ),
-				'base_repo'      => $options['base_repo'] ?? null,
+				'base_repo'      => $base_repo,
 				'credentials'    => array(),
 				'notes'          => array(),
 				'deleted'        => false,
@@ -139,48 +143,69 @@ class RepositoryStore {
 
 	public function list_branches( $id, $options = array() ) {
 		$repo     = $this->get_repo( $id );
-		$refs     = $repo->list_refs( array( 'refs/heads/' ) );
+		$ephemeral = $this->bool_option( $options, 'ephemeral' ) || $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' );
+		$prefix   = $ephemeral ? 'refs/ephemeral/heads/' : 'refs/heads/';
+		$refs     = $repo->list_refs( array( $prefix ) );
 		$branches = array();
 		foreach ( $refs as $ref => $sha ) {
-			if ( 0 !== strpos( $ref, 'refs/heads/' ) ) {
+			if ( 0 !== strpos( $ref, $prefix ) ) {
 				continue;
 			}
 			$branches[] = array(
-				'name' => substr( $ref, strlen( 'refs/heads/' ) ),
+				'name' => substr( $ref, strlen( $prefix ) ),
 				'sha'  => $sha,
-				'ref'  => $ref,
+				'ref'  => $ephemeral ? 'refs/heads/' . substr( $ref, strlen( $prefix ) ) : $ref,
+				'target_is_ephemeral' => $ephemeral,
 			);
 		}
 
 		return $this->paginate( 'branches', $branches, $options );
 	}
 
-	public function create_branch( $id, $name, $from = null ) {
+	public function create_branch( $id, $name, $from = null, $options = array() ) {
 		if ( ! $name ) {
 			throw new ApiError( 'branch name is required', 422 );
 		}
-		$repo = $this->get_repo( $id );
-		$sha  = $from ? $this->resolve_ref( $repo, $from ) : $repo->get_branch_tip( 'HEAD' );
-		$repo->create_branch( 'refs/heads/' . $name, $sha );
+		$repo             = $this->get_repo( $id );
+		$target_ephemeral = $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' ) || $this->bool_option( $options, 'ephemeral' );
+		$base_ephemeral   = $this->bool_option( $options, 'base_is_ephemeral' ) || $this->bool_option( $options, 'baseIsEphemeral' ) || $this->bool_option( $options, 'ephemeral_base' ) || $this->bool_option( $options, 'ephemeralBase' );
+		$base_ref         = $from ?? $options['base_ref'] ?? $options['baseRef'] ?? $options['base_branch'] ?? $options['baseBranch'] ?? null;
+		$sha              = $base_ref ? $this->resolve_ref( $repo, $base_ref, array( 'ephemeral' => $base_ephemeral ) ) : $repo->get_branch_tip( 'HEAD' );
+		$target_ref       = $this->branch_ref( $name, $target_ephemeral );
+		$repo->create_branch( $target_ref, $sha );
 
-		return array( 'name' => $name, 'sha' => $sha, 'ref' => 'refs/heads/' . $name );
+		return array(
+			'name'                => $name,
+			'sha'                 => $sha,
+			'ref'                 => 'refs/heads/' . $name,
+			'target_branch'       => $name,
+			'target_is_ephemeral' => $target_ephemeral,
+		);
 	}
 
-	public function delete_branch( $id, $name ) {
+	public function delete_branch( $id, $name, $options = array() ) {
 		$metadata = $this->read_metadata( $id );
-		if ( $name === $metadata['default_branch'] ) {
+		$ephemeral = $this->bool_option( $options, 'ephemeral' ) || $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' );
+		if ( ! $ephemeral && $name === $metadata['default_branch'] ) {
 			throw new ApiError( 'default branch cannot be deleted', 422 );
 		}
-		$this->get_repo( $id )->delete_branch( 'refs/heads/' . $name );
+		$this->get_repo( $id )->delete_branch( $this->branch_ref( $name, $ephemeral ) );
 
-		return array( 'deleted' => true );
+		return array( 'deleted' => true, 'target_branch' => $name, 'target_is_ephemeral' => $ephemeral );
 	}
 
 	public function create_commit_from_files( $id, $options ) {
 		$repo          = $this->get_repo( $id );
 		$target_branch = $options['targetBranch'] ?? $options['target_branch'] ?? $this->read_metadata( $id )['default_branch'];
+		$target_ephemeral = $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' ) || $this->bool_option( $options, 'ephemeral' );
+		$base_ephemeral   = $this->bool_option( $options, 'base_is_ephemeral' ) || $this->bool_option( $options, 'baseIsEphemeral' ) || $this->bool_option( $options, 'ephemeral_base' ) || $this->bool_option( $options, 'ephemeralBase' );
+		$target_ref       = $this->branch_ref( $target_branch, $target_ephemeral );
+		if ( ! $repo->branch_exists( $target_ref ) ) {
+			$base_ref = $options['baseBranch'] ?? $options['base_branch'] ?? $this->read_metadata( $id )['default_branch'];
+			$repo->set_branch_tip( $target_ref, $this->resolve_ref( $repo, $base_ref, array( 'ephemeral' => $base_ephemeral ) ) );
+		}
 		$previous_head = $repo->get_branch_tip( 'HEAD', array( 'follow_symrefs' => false ) );
-		$repo->checkout( 'refs/heads/' . $target_branch );
+		$repo->checkout( $target_ref );
 		$updates = array();
 		$deletes = array();
 		foreach ( $options['files'] ?? array() as $file ) {
@@ -216,6 +241,7 @@ class RepositoryStore {
 			'commit_sha'    => $commit_sha,
 			'targetBranch'  => $target_branch,
 			'target_branch' => $target_branch,
+			'target_is_ephemeral' => $target_ephemeral,
 		);
 	}
 
@@ -264,6 +290,9 @@ class RepositoryStore {
 				'author'        => $metadata['author'] ?? array(),
 				'committer'     => $metadata['committer'] ?? $metadata['author'] ?? array(),
 				'files'         => $files,
+				'target_is_ephemeral' => $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false,
+				'base_is_ephemeral'   => $metadata['base_is_ephemeral'] ?? $metadata['baseIsEphemeral'] ?? $metadata['ephemeral_base'] ?? $metadata['ephemeralBase'] ?? false,
+				'baseBranch'          => $metadata['base_branch'] ?? $metadata['baseBranch'] ?? null,
 			)
 		);
 	}
@@ -286,7 +315,7 @@ class RepositoryStore {
 
 		$target_branch = $metadata['target_branch'] ?? $metadata['targetBranch'] ?? $this->read_metadata( $id )['default_branch'];
 		$base_ref      = $metadata['base_branch'] ?? $metadata['baseBranch'] ?? $target_branch;
-		$changes       = $this->apply_unified_diff_to_tree( $id, $base_ref, $diff );
+		$changes       = $this->apply_unified_diff_to_tree( $id, $base_ref, $diff, array( 'ephemeral' => $this->bool_option( $metadata, 'base_is_ephemeral' ) || $this->bool_option( $metadata, 'baseIsEphemeral' ) || $this->bool_option( $metadata, 'ephemeral_base' ) || $this->bool_option( $metadata, 'ephemeralBase' ) ) );
 
 		return $this->create_commit_from_files(
 			$id,
@@ -297,14 +326,16 @@ class RepositoryStore {
 				'committer'     => $metadata['committer'] ?? $metadata['author'] ?? array(),
 				'files'         => $changes['files'],
 				'deletes'       => $changes['deletes'],
+				'target_is_ephemeral' => $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false,
+				'base_is_ephemeral'   => $metadata['base_is_ephemeral'] ?? $metadata['baseIsEphemeral'] ?? $metadata['ephemeral_base'] ?? $metadata['ephemeralBase'] ?? false,
 			)
 		);
 	}
 
 	public function list_commits( $id, $options = array() ) {
 		$repo   = $this->get_repo( $id );
-		$branch = $options['branch'] ?? $this->read_metadata( $id )['default_branch'];
-		$head   = $this->resolve_ref( $repo, $branch );
+		$branch = $options['branch'] ?? $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
+		$head   = $this->resolve_ref( $repo, $branch, $options );
 		$shas   = Commit::is_null_hash( $head ) ? array() : array_merge( array( $head ), $repo->get_ancestors_hashes( array( 'commit_hash' => $head, 'on_missing' => 'return-early' ) ) );
 		$commits = array();
 		foreach ( array_unique( $shas ) as $sha ) {
@@ -317,17 +348,17 @@ class RepositoryStore {
 		return $this->paginate( 'commits', $commits, $options );
 	}
 
-	public function get_commit( $id, $ref ) {
+	public function get_commit( $id, $ref, $options = array() ) {
 		$repo = $this->get_repo( $id );
 
-		return $this->commit_record( $repo, $this->resolve_ref( $repo, $ref ) );
+		return $this->commit_record( $repo, $this->resolve_ref( $repo, $ref, $options ) );
 	}
 
 	public function list_files( $id, $options = array() ) {
 		$repo = $this->get_repo( $id );
 		$ref  = $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
 		$path = trim( $options['path'] ?? '', '/' );
-		$commit_sha = $this->resolve_ref( $repo, $ref );
+		$commit_sha = $this->resolve_ref( $repo, $ref, $options );
 		if ( Commit::is_null_hash( $commit_sha ) ) {
 			return array( 'files' => array(), 'items' => array(), 'next_cursor' => null, 'has_more' => false );
 		}
@@ -349,7 +380,7 @@ class RepositoryStore {
 
 	public function get_file( $id, $path, $options = array() ) {
 		$repo       = $this->get_repo( $id );
-		$commit_sha = $this->resolve_ref( $repo, $options['ref'] ?? $this->read_metadata( $id )['default_branch'] );
+		$commit_sha = $this->resolve_ref( $repo, $options['ref'] ?? $this->read_metadata( $id )['default_branch'], $options );
 		$oid        = $repo->find_hash_by_path( $path, $commit_sha );
 		$object     = $repo->read_object( $oid );
 		$content    = $object->consume_all();
@@ -376,7 +407,7 @@ class RepositoryStore {
 	public function list_files_metadata( $id, $options = array() ) {
 		$files = $this->list_files_recursive( $id, $options );
 		$ref   = $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
-		$commit = $this->get_commit( $id, $ref );
+		$commit = $this->get_commit( $id, $ref, $options );
 		foreach ( $files as &$file ) {
 			$file['commit'] = $commit;
 		}
@@ -394,7 +425,7 @@ class RepositoryStore {
 		$gz  = $tmp . '.tar.gz';
 		$phar = new \PharData( $tar );
 		$prefix = $options['archive']['prefix'] ?? $options['prefix'] ?? '';
-		foreach ( $this->list_files_recursive( $id, array( 'ref' => $options['ref'] ?? $this->read_metadata( $id )['default_branch'] ) ) as $entry ) {
+		foreach ( $this->list_files_recursive( $id, array_merge( $options, array( 'ref' => $options['ref'] ?? $this->read_metadata( $id )['default_branch'] ) ) ) as $entry ) {
 			if ( 'blob' !== $entry['type'] ) {
 				continue;
 			}
@@ -416,7 +447,7 @@ class RepositoryStore {
 
 	public function blame( $id, $path, $options = array() ) {
 		$file   = $this->get_file( $id, $path, $options );
-		$commit = $this->get_commit( $id, $options['ref'] ?? $this->read_metadata( $id )['default_branch'] );
+		$commit = $this->get_commit( $id, $options['ref'] ?? $this->read_metadata( $id )['default_branch'], $options );
 		$lines  = preg_split( "/\r\n|\n|\r/", $file['content'] );
 		if ( array( '' ) === $lines ) {
 			$lines = array();
@@ -443,12 +474,12 @@ class RepositoryStore {
 			throw new ApiError( 'head ref is required', 422 );
 		}
 		$repo     = $this->get_repo( $id );
-		$head_sha = $this->resolve_ref( $repo, $head );
+		$head_sha = $this->resolve_ref( $repo, $head, array( 'ephemeral' => $this->bool_option( $options, 'head_is_ephemeral' ) || $this->bool_option( $options, 'headIsEphemeral' ) || $this->bool_option( $options, 'ephemeral' ) ) );
 		if ( null === $base ) {
 			$commit = $repo->read_object( $head_sha )->as_commit();
 			$base_sha = $commit->parents[0] ?? Commit::NULL_HASH;
 		} else {
-			$base_sha = $this->resolve_ref( $repo, $base );
+			$base_sha = $this->resolve_ref( $repo, $base, array( 'ephemeral' => $this->bool_option( $options, 'base_is_ephemeral' ) || $this->bool_option( $options, 'baseIsEphemeral' ) || $this->bool_option( $options, 'ephemeral_base' ) || $this->bool_option( $options, 'ephemeralBase' ) ) );
 		}
 		if ( Commit::is_null_hash( $base_sha ) ) {
 			return array(
@@ -473,9 +504,11 @@ class RepositoryStore {
 		}
 		$repo   = $this->get_repo( $id );
 		$branch = $branch ?: $this->read_metadata( $id )['default_branch'];
-		$target_sha = $this->resolve_ref( $repo, $sha );
+		$target_ephemeral = $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' ) || $this->bool_option( $options, 'ephemeral' );
+		$target_ref = $this->branch_ref( $branch, $target_ephemeral );
+		$target_sha = $this->resolve_ref( $repo, $sha, array( 'ephemeral' => $this->bool_option( $options, 'source_is_ephemeral' ) || $this->bool_option( $options, 'sourceIsEphemeral' ) ) );
 		$target = $repo->read_object( $target_sha )->as_commit();
-		$current = $this->resolve_ref( $repo, $branch );
+		$current = $this->resolve_ref( $repo, $branch, array( 'ephemeral' => $target_ephemeral ) );
 		$commit = new Commit(
 			array(
 				'tree'      => $target->tree,
@@ -486,27 +519,30 @@ class RepositoryStore {
 			)
 		);
 		$new_sha = $repo->add_object( 'commit', $commit->get_commit_string() );
-		$repo->set_branch_tip( 'refs/heads/' . $branch, $new_sha );
+		$repo->set_branch_tip( $target_ref, $new_sha );
 
 		return array(
 			'commitSha'    => $new_sha,
 			'restoredSha'  => $target_sha,
 			'targetBranch' => $branch,
+			'target_is_ephemeral' => $target_ephemeral,
 		);
 	}
 
-	public function reset_commits( $id, $sha, $branch = null ) {
+	public function reset_commits( $id, $sha, $branch = null, $options = array() ) {
 		if ( ! $sha ) {
 			throw new ApiError( 'commit sha is required', 422 );
 		}
 		$repo   = $this->get_repo( $id );
 		$branch = $branch ?: $this->read_metadata( $id )['default_branch'];
-		$sha    = $this->resolve_ref( $repo, $sha );
-		$repo->set_branch_tip( 'refs/heads/' . $branch, $sha );
+		$target_ephemeral = $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' ) || $this->bool_option( $options, 'ephemeral' );
+		$sha    = $this->resolve_ref( $repo, $sha, array( 'ephemeral' => $this->bool_option( $options, 'source_is_ephemeral' ) || $this->bool_option( $options, 'sourceIsEphemeral' ) ) );
+		$repo->set_branch_tip( $this->branch_ref( $branch, $target_ephemeral ), $sha );
 
 		return array(
 			'commitSha'    => $sha,
 			'targetBranch' => $branch,
+			'target_is_ephemeral' => $target_ephemeral,
 		);
 	}
 
@@ -536,25 +572,64 @@ class RepositoryStore {
 	public function merge_branch( $id, $source, $target, $options = array() ) {
 		$repo          = $this->get_repo( $id );
 		$previous_head = $repo->get_branch_tip( 'HEAD', array( 'follow_symrefs' => false ) );
-		$repo->checkout( 'refs/heads/' . $target );
-		$result = $repo->merge( 'refs/heads/' . $source, $options );
-		$repo->set_branch_tip( 'refs/heads/' . $target, $result['new_head'] );
+		$source_ephemeral = $this->bool_option( $options, 'source_is_ephemeral' ) || $this->bool_option( $options, 'sourceIsEphemeral' );
+		$target_ephemeral = $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' );
+		$source_ref       = $this->branch_ref( $source, $source_ephemeral );
+		$target_ref       = $this->branch_ref( $target, $target_ephemeral );
+		$old_target       = $this->resolve_ref( $repo, $target, array( 'ephemeral' => $target_ephemeral ) );
+		$repo->checkout( $target_ref );
+		$result = $repo->merge( $source_ref, $options );
+		$repo->set_branch_tip( $target_ref, $result['new_head'] );
 		$repo->checkout( $previous_head );
 
 		return array(
 			'commitSha' => $result['new_head'],
 			'conflicts' => $result['conflicts'],
-			'source'    => $source,
-			'target'    => $target,
+			'source'    => array(
+				'branch'    => $source,
+				'ephemeral' => $source_ephemeral,
+				'sha'       => $this->resolve_ref( $repo, $source, array( 'ephemeral' => $source_ephemeral ) ),
+			),
+			'target'    => array(
+				'branch'       => $target,
+				'ephemeral'    => $target_ephemeral,
+				'previous_sha' => $old_target,
+				'sha'          => $result['new_head'],
+			),
+			'promoted_commits' => count( $repo->get_ancestors_hashes( array( 'commit_hash' => $result['new_head'], 'on_missing' => 'return-early' ) ) ),
 		);
 	}
 
-	public function create_tag( $id, $name, $sha ) {
+	public function promote_ephemeral_branch( $id, $source, $target = null, $options = array() ) {
+		if ( ! $source ) {
+			throw new ApiError( 'source branch is required', 422 );
+		}
+		$repo       = $this->get_repo( $id );
+		$target     = $target ?: $source;
+		$source_ref = $this->branch_ref( $source, true );
+		$target_ref = $this->branch_ref( $target, false );
+		$sha        = $this->resolve_ref( $repo, $source_ref );
+		$repo->set_branch_tip( $target_ref, $sha );
+		if ( ! array_key_exists( 'delete_ephemeral', $options ) || $this->bool_option( $options, 'delete_ephemeral' ) ) {
+			$repo->delete_branch( $source_ref );
+		}
+
+		return array(
+			'commitSha'           => $sha,
+			'commit_sha'          => $sha,
+			'source_branch'       => $source,
+			'source_is_ephemeral' => true,
+			'target_branch'       => $target,
+			'target_is_ephemeral' => false,
+		);
+	}
+
+	public function create_tag( $id, $name, $sha, $options = array() ) {
 		if ( ! $name ) {
 			throw new ApiError( 'tag name is required', 422 );
 		}
 		$repo = $this->get_repo( $id );
-		$sha  = $this->resolve_ref( $repo, $sha );
+		$sha  = $this->resolve_ref( $repo, $sha, array( 'ephemeral' => $this->bool_option( $options, 'source_is_ephemeral' ) || $this->bool_option( $options, 'sourceIsEphemeral' ) || $this->bool_option( $options, 'ephemeral' ) ) );
 		$fs   = $repo->get_object_storage_filesystem();
 		if ( ! $fs->is_dir( 'refs/tags' ) ) {
 			$fs->mkdir( 'refs/tags', array( 'recursive' => true ) );
@@ -617,6 +692,34 @@ class RepositoryStore {
 		$this->write_metadata( $id, $metadata );
 
 		return array( 'name' => $name );
+	}
+
+	public function pull_upstream( $id, $options = array() ) {
+		$metadata = $this->read_metadata( $id );
+		$base_repo = $metadata['base_repo'] ?? null;
+		if ( ! is_array( $base_repo ) ) {
+			throw new ApiError( 'repository does not have an upstream', 422 );
+		}
+		if ( $this->is_internal_fork( $base_repo ) ) {
+			return $this->pull_internal_upstream( $id, $base_repo, $metadata, $options );
+		}
+		$url = $this->upstream_url( $base_repo, $metadata );
+		if ( ! $url ) {
+			throw new ApiError( 'upstream url could not be derived', 422 );
+		}
+		$repo = $this->get_repo( $id );
+		$ref = $options['ref'] ?? $base_repo['default_branch'] ?? $metadata['default_branch'];
+		$repo->add_remote( 'upstream', $url );
+		$remote = $repo->get_remote_client( 'upstream' );
+		$sha = $remote->pull( 'refs/heads/' . $ref, array( 'force' => true ) );
+		$metadata['updated_at'] = gmdate( 'c' );
+		$this->write_metadata( $id, $metadata );
+
+		return array(
+			'status' => 'synced',
+			'ref'    => $ref,
+			'sha'    => $sha,
+		);
 	}
 
 	public function lfs_path( $id, $oid ) {
@@ -740,7 +843,7 @@ class RepositoryStore {
 		return $files;
 	}
 
-	private function apply_unified_diff_to_tree( $id, $base_ref, $diff ) {
+	private function apply_unified_diff_to_tree( $id, $base_ref, $diff, $options = array() ) {
 		$updates      = array();
 		$deletes      = array();
 		$current_file = null;
@@ -749,7 +852,7 @@ class RepositoryStore {
 		$hunks        = array();
 		$lines        = preg_split( "/\r\n|\n|\r/", $diff );
 
-		$flush = function () use ( &$updates, &$deletes, &$current_file, &$old_path, &$new_path, &$hunks, $id, $base_ref ) {
+		$flush = function () use ( &$updates, &$deletes, &$current_file, &$old_path, &$new_path, &$hunks, $id, $base_ref, $options ) {
 			if ( null === $current_file ) {
 				return;
 			}
@@ -758,7 +861,7 @@ class RepositoryStore {
 			} else {
 				$updates[] = array(
 					'path'    => $new_path,
-					'content' => $this->apply_hunks_to_file( $id, $base_ref, '/dev/null' === $old_path ? null : $old_path, $hunks ),
+					'content' => $this->apply_hunks_to_file( $id, $base_ref, '/dev/null' === $old_path ? null : $old_path, $hunks, $options ),
 				);
 			}
 			$current_file = null;
@@ -803,11 +906,11 @@ class RepositoryStore {
 		);
 	}
 
-	private function apply_hunks_to_file( $id, $base_ref, $path, $hunks ) {
+	private function apply_hunks_to_file( $id, $base_ref, $path, $hunks, $options = array() ) {
 		$original = array();
 		if ( null !== $path ) {
 			try {
-				$original = preg_split( "/\n/", $this->get_file( $id, $path, array( 'ref' => $base_ref ) )['content'] );
+				$original = preg_split( "/\n/", $this->get_file( $id, $path, array_merge( $options, array( 'ref' => $base_ref ) ) )['content'] );
 			} catch ( ApiError $e ) {
 				$original = array();
 			}
@@ -877,6 +980,150 @@ class RepositoryStore {
 		return $included;
 	}
 
+	private function bool_option( $options, $key ) {
+		if ( ! array_key_exists( $key, $options ) ) {
+			return false;
+		}
+		$value = $options[ $key ];
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+		if ( is_string( $value ) ) {
+			return in_array( strtolower( $value ), array( '1', 'true', 'yes', 'on' ), true );
+		}
+
+		return (bool) $value;
+	}
+
+	private function branch_ref( $branch, $ephemeral = false ) {
+		if ( 0 === strpos( $branch, 'refs/' ) ) {
+			return $branch;
+		}
+
+		return ( $ephemeral ? 'refs/ephemeral/heads/' : 'refs/heads/' ) . $branch;
+	}
+
+	public function resolve_repo_ref( $id, $ref, $options = array() ) {
+		return $this->resolve_ref( $this->get_repo( $id ), $ref, $options );
+	}
+
+	public function branch_tip( $id, $branch, $options = array() ) {
+		return $this->resolve_repo_ref( $id, $branch, $options );
+	}
+
+	private function is_internal_fork( $base_repo ) {
+		$provider = strtolower( (string) ( $base_repo['provider'] ?? $base_repo['upstream_provider'] ?? $base_repo['upstreamProvider'] ?? '' ) );
+		if ( isset( $base_repo['url'] ) || isset( $base_repo['remote_url'] ) || isset( $base_repo['remoteUrl'] ) || isset( $base_repo['upstream_url'] ) || isset( $base_repo['upstreamUrl'] ) ) {
+			return false;
+		}
+		if ( in_array( $provider, array( 'github', 'gitlab', 'bitbucket' ), true ) ) {
+			return false;
+		}
+
+		return ( $base_repo['operation'] ?? null ) === 'fork' || isset( $base_repo['id'] ) || isset( $base_repo['name'] );
+	}
+
+	private function fork_internal_repo( $id, GitRepository $repo, $base_repo, $default_branch ) {
+		$source_id = $this->internal_source_id( $base_repo );
+		if ( ! $source_id ) {
+			throw new ApiError( 'base repo id is required for fork', 422 );
+		}
+		$source_path = $this->repo_path( $source_id ) . '/git';
+		$target_path = $this->repo_path( $id ) . '/git';
+		if ( ! is_dir( $source_path ) ) {
+			throw new ApiError( 'base repo not found', 404 );
+		}
+		$this->copy_dir( $source_path, $target_path );
+		$ref = $base_repo['sha'] ?? $base_repo['ref'] ?? null;
+		if ( $ref ) {
+			$sha = $this->resolve_ref( $repo, $ref );
+			$repo->set_branch_tip( 'refs/heads/' . $default_branch, $sha );
+			$repo->set_branch_tip( 'HEAD', 'ref: refs/heads/' . $default_branch );
+		}
+	}
+
+	private function upstream_url( $base_repo, $metadata ) {
+		$url = $base_repo['url'] ?? $base_repo['remote_url'] ?? $base_repo['remoteUrl'] ?? $base_repo['upstream_url'] ?? $base_repo['upstreamUrl'] ?? null;
+		if ( ! $url && isset( $base_repo['owner'], $base_repo['name'] ) ) {
+			$provider = $base_repo['provider'] ?? 'github';
+			$host = $base_repo['upstream_host'] ?? $base_repo['upstreamHost'] ?? null;
+			if ( 'github' === $provider ) {
+				$host = $host ?: 'github.com';
+			} elseif ( 'gitlab' === $provider ) {
+				$host = $host ?: 'gitlab.com';
+			}
+			if ( $host ) {
+				$url = 'https://' . $host . '/' . rawurlencode( $base_repo['owner'] ) . '/' . rawurlencode( $base_repo['name'] ) . '.git';
+			}
+		}
+		$credentials = $metadata['credentials']['default'] ?? null;
+		if ( $url && is_array( $credentials ) && ! empty( $credentials['token'] ) ) {
+			$parts = parse_url( $url );
+			if ( is_array( $parts ) && isset( $parts['scheme'], $parts['host'] ) ) {
+				$user = rawurlencode( $credentials['username'] ?? 'token' );
+				$pass = rawurlencode( $credentials['token'] );
+				$port = isset( $parts['port'] ) ? ':' . $parts['port'] : '';
+				$path = $parts['path'] ?? '';
+				$url = $parts['scheme'] . '://' . $user . ':' . $pass . '@' . $parts['host'] . $port . $path;
+			}
+		}
+
+		return $url;
+	}
+
+	private function copy_dir( $source, $target ) {
+		$this->ensure_dir( $target );
+		foreach ( scandir( $source ) as $entry ) {
+			if ( '.' === $entry || '..' === $entry ) {
+				continue;
+			}
+			$source_path = $source . '/' . $entry;
+			$target_path = $target . '/' . $entry;
+			if ( is_dir( $source_path ) ) {
+				$this->copy_dir( $source_path, $target_path );
+			} else {
+				$this->ensure_dir( dirname( $target_path ) );
+				copy( $source_path, $target_path );
+			}
+		}
+	}
+
+	private function pull_internal_upstream( $id, $base_repo, $metadata, $options ) {
+		$source_id = $this->internal_source_id( $base_repo );
+		if ( ! $source_id ) {
+			throw new ApiError( 'base repo id is required for pull-upstream', 422 );
+		}
+		$source_path = $this->repo_path( $source_id ) . '/git';
+		$target_path = $this->repo_path( $id ) . '/git';
+		if ( ! is_dir( $source_path ) ) {
+			throw new ApiError( 'base repo not found', 404 );
+		}
+		$ref = $options['ref'] ?? $base_repo['ref'] ?? $base_repo['default_branch'] ?? $metadata['default_branch'];
+		$source_repo = $this->get_repo( $source_id );
+		$sha = $this->resolve_ref( $source_repo, $ref );
+		$this->copy_dir( $source_path . '/objects', $target_path . '/objects' );
+		$this->get_repo( $id )->set_branch_tip( $this->branch_ref( $ref, false ), $sha );
+		$metadata['updated_at'] = gmdate( 'c' );
+		$this->write_metadata( $id, $metadata );
+
+		return array(
+			'status' => 'synced',
+			'ref'    => $ref,
+			'sha'    => $sha,
+		);
+	}
+
+	private function internal_source_id( $base_repo ) {
+		if ( isset( $base_repo['id'] ) ) {
+			return $base_repo['id'];
+		}
+		if ( isset( $base_repo['owner'], $base_repo['name'] ) ) {
+			return $base_repo['owner'] . '/' . $base_repo['name'];
+		}
+
+		return $base_repo['name'] ?? null;
+	}
+
 	private function content_type_for_path( $path ) {
 		$extension = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
 		$types     = array(
@@ -892,14 +1139,14 @@ class RepositoryStore {
 		return $types[ $extension ] ?? 'application/octet-stream';
 	}
 
-	private function resolve_ref( GitRepository $repo, $ref ) {
+	private function resolve_ref( GitRepository $repo, $ref, $options = array() ) {
 		if ( preg_match( '/^[0-9a-f]{40}$/', $ref ) ) {
 			return $ref;
 		}
 		try {
 			return $repo->get_branch_tip( $ref );
 		} catch ( GitException $e ) {
-			return $repo->get_branch_tip( 'refs/heads/' . $ref );
+			return $repo->get_branch_tip( $this->branch_ref( $ref, $this->bool_option( $options, 'ephemeral' ) ) );
 		}
 	}
 

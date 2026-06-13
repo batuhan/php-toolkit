@@ -137,7 +137,8 @@ final class App {
 			$this->json(403, ['error' => 'repo_not_allowed_by_token_pattern']);
 			return;
 		}
-		$this->json(201, $this->repos->create($repo, (string) ($body['defaultBranch'] ?? 'main')));
+		$defaultBranch = (string) ($body['defaultBranch'] ?? $body['default_branch'] ?? 'main');
+		$this->json(201, $this->repos->create($repo, $defaultBranch, $body));
 	}
 
 	private function handleGitHttp(string $method): void {
@@ -393,13 +394,17 @@ final class App {
 
 	private function repoFromGitHttpPath(string $path): string {
 		if (preg_match('#^/(.+)\.git(?:/|$)#', $path, $matches)) {
-			return rawurldecode($matches[1]);
+			return $this->stripGitNamespaceSuffix(rawurldecode($matches[1]));
 		}
 		if (preg_match('#^/(.+)/(?:info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path, $matches)) {
-			return rawurldecode($matches[1]);
+			return $this->stripGitNamespaceSuffix(rawurldecode($matches[1]));
 		}
 
 		throw new \InvalidArgumentException('repository_not_found_in_git_path');
+	}
+
+	private function stripGitNamespaceSuffix(string $repo): string {
+		return preg_replace('/\\+(?:ephemeral|import)$/', '', $repo) ?? $repo;
 	}
 
 	private function normalizeGitHttpUri(string $uri): string {

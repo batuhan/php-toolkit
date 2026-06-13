@@ -59,6 +59,7 @@ class GitEndpoint {
 					$git_response,
 					array(
 						'capabilities' => 'report-status report-status-v2 delete-refs side-band-64k ofs-delta atomic object-format=sha1 quiet agent=github/spokes-receive-pack-bff11521ff0f3fc96efd2ba7a18ecebb89dc6949 session-id=26DD:527D3:3A481E46:3BF47E4D:677BF4BA push-options',
+						'advertise-empty-capabilities' => true,
 					)
 				);
 				break;
@@ -162,11 +163,20 @@ class GitEndpoint {
 		$ref_prefixes              = $options['ref-prefix'] ?? array( '' );
 		$capabilities_to_advertise = $options['capabilities'];
 
-		$refs = $this->repository->list_refs( $ref_prefixes );
+		$refs = $this->repository->list_refs( $this->storage_ref_prefixes( $ref_prefixes ) );
+		if ( empty( $refs ) && ! empty( $options['advertise-empty-capabilities'] ) ) {
+			$git_response->append_packet_line( Commit::NULL_HASH . " capabilities^{}\0$capabilities_to_advertise\n" );
+			$git_response->append_packet_line( '0000' );
+			return;
+		}
 		reset( $refs );
 		$first_ref = key( $refs );
 		foreach ( $refs as $ref_name => $ref_hash ) {
-			$line = $ref_hash . ' ' . $ref_name;
+			$logical_ref_name = $this->logical_ref_name( $ref_name );
+			if ( null === $logical_ref_name ) {
+				continue;
+			}
+			$line = $ref_hash . ' ' . $logical_ref_name;
 			if ( $ref_name === $first_ref ) {
 				$line .= "\0$capabilities_to_advertise";
 			}
@@ -414,6 +424,7 @@ class GitEndpoint {
 		// @TODO: Verify the old_oid is the ref_name tip.
 		$new_oid  = $header['new_oid'];
 		$ref_name = $header['ref_name'];
+		$storage_ref_name = $this->storage_ref_name( $ref_name );
 
 		// Validate ref name.
 		if ( ! preg_match( '|^refs/|', $ref_name ) ) {
@@ -433,7 +444,7 @@ class GitEndpoint {
 
 				return false;
 			}
-			if ( $this->repository->delete_branch( $ref_name ) ) {
+			if ( $this->repository->delete_branch( $storage_ref_name ) ) {
 				$git_response->append_packet_line( "ok $ref_name\n" );
 			} else {
 				$git_response->append_error_packet_line( "error $ref_name delete failed\n" );
@@ -469,7 +480,7 @@ class GitEndpoint {
 
 				return false;
 			}
-			$this->repository->set_branch_tip( $ref_name, $new_oid );
+			$this->repository->set_branch_tip( $storage_ref_name, $new_oid );
 		} catch ( GitException $e ) {
 			$git_response->append_error_packet_line( "error processing pack: $new_oid\n" );
 			$git_response->append_error_packet_line( '0000' );
@@ -490,6 +501,46 @@ class GitEndpoint {
 		}
 
 		return call_user_func( $this->options['ref_update_validator'], $ref_name, $old_oid, $new_oid, $this->repository );
+	}
+
+	private function storage_ref_prefixes( $ref_prefixes ) {
+		if ( empty( $this->options['ref_namespace_prefix'] ) ) {
+			return $ref_prefixes;
+		}
+		$storage_prefixes = array();
+		foreach ( $ref_prefixes as $prefix ) {
+			if ( '' === $prefix || 0 === strpos( 'refs/heads/', $prefix ) ) {
+				$storage_prefixes[] = rtrim( $this->options['ref_namespace_prefix'], '/' ) . '/';
+				continue;
+			}
+			if ( 0 === strpos( $prefix, 'refs/heads/' ) ) {
+				$storage_prefixes[] = rtrim( $this->options['ref_namespace_prefix'], '/' ) . '/' . substr( $prefix, strlen( 'refs/heads/' ) );
+				continue;
+			}
+			$storage_prefixes[] = $prefix;
+		}
+
+		return array_values( array_unique( $storage_prefixes ) );
+	}
+
+	private function storage_ref_name( $ref_name ) {
+		if ( empty( $this->options['ref_namespace_prefix'] ) || 0 !== strpos( $ref_name, 'refs/heads/' ) ) {
+			return $ref_name;
+		}
+
+		return rtrim( $this->options['ref_namespace_prefix'], '/' ) . '/' . substr( $ref_name, strlen( 'refs/heads/' ) );
+	}
+
+	private function logical_ref_name( $ref_name ) {
+		if ( empty( $this->options['ref_namespace_prefix'] ) ) {
+			return $ref_name;
+		}
+		$prefix = rtrim( $this->options['ref_namespace_prefix'], '/' ) . '/';
+		if ( 0 !== strpos( $ref_name, $prefix ) ) {
+			return null;
+		}
+
+		return 'refs/heads/' . substr( $ref_name, strlen( $prefix ) );
 	}
 
 	/**
