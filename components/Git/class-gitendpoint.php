@@ -343,14 +343,17 @@ class GitEndpoint {
 			}
 		}
 
+		$depth           = $this->fetch_depth( $parsed );
 		$objects_to_send = array();
 		$acks            = array();
+		$shallow_oids    = array();
 		foreach ( $parsed['arguments']['want'] as $want_hash ) {
 			// For all the requested non-shallow commits, find
 			// most recent parent commit the client we have in
 			// common with the client.
 			$common_parent_hash = Commit::NULL_HASH;
 			$commit_hash        = $want_hash;
+			$commit_depth       = 0;
 			while ( true ) {
 				$reader            = $this->repository->read_object( $commit_hash );
 				$objects_to_send[] = $commit_hash;
@@ -363,6 +366,13 @@ class GitEndpoint {
 				$parsed_commit = $reader->as_commit();
 				if ( empty( $parsed_commit->parents ) ) {
 					$common_parent_hash = Commit::NULL_HASH;
+					break;
+				}
+
+				++$commit_depth;
+				if ( null !== $depth && $commit_depth >= $depth ) {
+					$shallow_oids[ $commit_hash ] = true;
+					$common_parent_hash           = $parsed_commit->get_first_parent_hash();
 					break;
 				}
 
@@ -383,6 +393,14 @@ class GitEndpoint {
 				$objects_to_send = array_merge(
 					$objects_to_send,
 					$new_objects
+				);
+			}
+			if ( isset( $shallow_oids[ $commit_hash ] ) ) {
+				$boundary_commit = $this->repository->read_object( $commit_hash )->as_commit();
+				$objects_to_send[] = $boundary_commit->tree;
+				$objects_to_send = array_merge(
+					$objects_to_send,
+					get_all_descendant_oids_in_tree( $this->repository, $boundary_commit->tree )
 				);
 			}
 			if ( ! Commit::is_null_hash( $common_parent_hash ) ) {
@@ -426,12 +444,12 @@ class GitEndpoint {
 			$pack_objects[] = $oid;
 		}
 
-		// Handle deepen if specified.
-		if ( isset( $parsed['arguments']['deepen'] ) ) {
-			// @TODO: Implement history truncation based on deepen value.
-			// This would involve walking the commit history and including.
-			// only commits within the specified depth.
-			throw new GitException( 'Deepen is not implemented yet' );
+		if ( ! empty( $shallow_oids ) ) {
+			$git_response->append_packet_line( "shallow-info\n" );
+			foreach ( array_keys( $shallow_oids ) as $shallow_oid ) {
+				$git_response->append_packet_line( "shallow $shallow_oid\n" );
+			}
+			$git_response->append_packet_line( '0001' );
 		}
 
 		$git_response->append_packet_line( "packfile\n" );
@@ -439,6 +457,18 @@ class GitEndpoint {
 		$git_response->append_packet_line( '0000' );
 
 		return true;
+	}
+
+	private function fetch_depth( $parsed ) {
+		if ( ! isset( $parsed['arguments']['deepen'] ) ) {
+			return null;
+		}
+		$depth = (int) ( $parsed['arguments']['deepen'][0] ?? 0 );
+		if ( $depth < 1 ) {
+			throw new GitException( 'Invalid deepen value' );
+		}
+
+		return $depth;
 	}
 
 	/**

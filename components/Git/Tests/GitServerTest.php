@@ -459,6 +459,110 @@ RESPONSE
 		}
 	}
 
+	public function test_handle_fetch_request_supports_depth_one_shallow_fetch() {
+		$parent_blob_oid = $this->repository->add_object(
+			'blob',
+			'parent'
+		);
+		$parent_tree_oid = $this->repository->add_object(
+			'tree',
+			GitProtocolEncoderPipe::encode_tree_bytes(
+				new Tree(
+					array(
+						new TreeEntry(
+							array(
+								'mode' => TreeEntry::FILE_MODE_REGULAR_NON_EXECUTABLE,
+								'name' => 'parent.txt',
+								'hash' => $parent_blob_oid,
+							)
+						),
+					)
+				)
+			)
+		);
+		$parent_commit_oid = $this->repository->add_object(
+			'commit',
+			"tree $parent_tree_oid\nauthor Test <test@example.com> 1234567890 +0000\ncommitter Test <test@example.com> 1234567890 +0000\n\nParent commit\n"
+		);
+		$child_blob_oid = $this->repository->add_object(
+			'blob',
+			'child'
+		);
+		$child_tree_oid = $this->repository->add_object(
+			'tree',
+			GitProtocolEncoderPipe::encode_tree_bytes(
+				new Tree(
+					array(
+						new TreeEntry(
+							array(
+								'mode' => TreeEntry::FILE_MODE_REGULAR_NON_EXECUTABLE,
+								'name' => 'parent.txt',
+								'hash' => $parent_blob_oid,
+							)
+						),
+						new TreeEntry(
+							array(
+								'mode' => TreeEntry::FILE_MODE_REGULAR_NON_EXECUTABLE,
+								'name' => 'child.txt',
+								'hash' => $child_blob_oid,
+							)
+						),
+					)
+				)
+			)
+		);
+		$child_commit_oid = $this->repository->add_object(
+			'commit',
+			"tree $child_tree_oid\nparent $parent_commit_oid\nauthor Test <test@example.com> 1234567891 +0000\ncommitter Test <test@example.com> 1234567891 +0000\n\nChild commit\n"
+		);
+		$request = GitProtocolEncoderPipe::encode_packet_lines(
+			array(
+				"command=fetch\n",
+				'0000',
+				"want $child_commit_oid\n",
+				"deepen 1\n",
+				"done\n",
+				'0000',
+			)
+		);
+		$response    = $this->getMockBuilder( BufferingResponseWriter::class )
+		                    ->onlyMethods( array( 'close_writing' ) )
+		                    ->getMock();
+		$git_encoder = new GitProtocolEncoderPipe( $response );
+
+		$this->server->handle_fetch_request( $request, $git_encoder );
+		$response_body = $git_encoder->consume_all();
+		$expected_prefix = GitProtocolEncoderPipe::encode_packet_lines(
+			array(
+				"shallow-info\n",
+				"shallow $child_commit_oid\n",
+				'0001',
+				"packfile\n",
+			)
+		);
+
+		$this->assertStringStartsWith( $expected_prefix, $response_body );
+
+		$reader = new GitProtocolDecoder(
+			new MemoryPipe( substr( $response_body, strlen( $expected_prefix ) ) ),
+			array(
+				'write_to_repository' => $this->repository,
+			)
+		);
+		$found_oids = array();
+		while ( $reader->next_token() ) {
+			if ( '#object-hash' === $reader->get_token_type() ) {
+				$found_oids[] = $reader->get_pack_parser()->get_object_hash();
+			}
+		}
+
+		$this->assertContains( $child_commit_oid, $found_oids );
+		$this->assertContains( $child_tree_oid, $found_oids );
+		$this->assertContains( $child_blob_oid, $found_oids );
+		$this->assertContains( $parent_blob_oid, $found_oids );
+		$this->assertNotContains( $parent_commit_oid, $found_oids );
+	}
+
 	// public function test_handle_fetch_request_validates_filter() {
 	// $this->expectException(Exception::class);
 	// $this->expectExceptionMessage('Invalid filter: invalid:filter');

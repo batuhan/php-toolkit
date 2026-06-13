@@ -534,6 +534,7 @@ grep -aq '^001f# service=git-receive-pack' "$tmp_root/response.txt"
 
 push_repo="$tmp_root/source"
 clone_repo="$tmp_root/clone"
+shallow_clone_repo="$tmp_root/shallow-clone"
 mkdir "$push_repo"
 cd "$push_repo"
 git init -b main >/dev/null
@@ -546,16 +547,26 @@ git remote add origin "$base_url/$repo_id"
 [[ "$(git remote get-url origin)" == "$base_url/$repo_id" ]]
 git remote set-url origin "${base_url/http:\/\//http:\/\/auth:$key@}/$repo_id"
 GIT_TERMINAL_PROMPT=0 git push -u origin main >/dev/null
-initial_commit_sha="$(git rev-parse HEAD)"
+printf 'second commit\n' > HISTORY.md
+git add HISTORY.md
+git commit -m 'second commit' >/dev/null
+GIT_TERMINAL_PROMPT=0 git push origin main >/dev/null
+latest_commit_sha="$(git rev-parse HEAD)"
 
 cd "$tmp_root"
 GIT_TERMINAL_PROMPT=0 git clone "${base_url/http:\/\//http:\/\/auth:$key@}/$repo_id" "$clone_repo" >/dev/null
 grep -q 'hello php git server' "$clone_repo/README.md"
+grep -q 'second commit' "$clone_repo/HISTORY.md"
+
+GIT_TERMINAL_PROMPT=0 git clone --depth 1 "${base_url/http:\/\//http:\/\/auth:$key@}/$repo_id" "$shallow_clone_repo" >/dev/null
+[[ "$(git -C "$shallow_clone_repo" rev-list --count HEAD)" == "1" ]]
+grep -q "$latest_commit_sha" "$shallow_clone_repo/.git/shallow"
+grep -q 'second commit' "$shallow_clone_repo/HISTORY.md"
 
 [[ "$(status_code "$base_url/$repo_id/info/refs" -D "$git_headers" -u "auth:$key")" == "200" ]]
 grep -qi '^Content-Type: text/plain; charset=utf-8' "$git_headers"
 grep -qi '^Cache-Control: no-cache' "$git_headers"
-grep -q "${initial_commit_sha}[[:space:]]refs/heads/main" "$tmp_root/response.txt"
+grep -q "${latest_commit_sha}[[:space:]]refs/heads/main" "$tmp_root/response.txt"
 if grep -q 'HEAD' "$tmp_root/response.txt"; then
 	echo "dumb Git info/refs included HEAD" >&2
 	exit 1
