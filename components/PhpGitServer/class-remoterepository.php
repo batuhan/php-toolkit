@@ -258,7 +258,10 @@ class RemoteRepository {
 	}
 
 	public function get_file( $path, $options = array() ) {
-		return $this->client->request_repo( $this->id, 'GET', '/files' . $this->query( array_merge( $options, array( 'path' => $path ) ) ) );
+		return array(
+			'path'    => $path,
+			'content' => $this->get_file_stream( $path, $options ),
+		);
 	}
 
 	public function get_file_stream( $path, $options = array() ) {

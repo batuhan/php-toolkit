@@ -308,7 +308,7 @@ class HttpApiServer {
 		}
 		if ( 'GET' === $method && isset( $parts[0] ) && 'diff' === $parts[0] ) {
 			$this->authenticate( $request, $repo, 'git:read' );
-			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['branch'] ?? null, $query['base'] ?? $query['baseBranch'] ?? null, $query ) );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['branch'] ?? null, $query['base'] ?? $query['baseBranch'] ?? null, array_merge( $query, array( 'response_shape' => 'branch_diff' ) ) ) );
 			return;
 		}
 		if ( 'POST' === $method && ( empty( $parts ) || ( isset( $parts[0] ) && 'create' === $parts[0] ) ) ) {
@@ -355,7 +355,7 @@ class HttpApiServer {
 		}
 		if ( 'GET' === $method && 'diff' === $resource ) {
 			$this->authenticate( $request, $repo, 'git:read' );
-			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['sha'] ?? null, $query['base'] ?? $query['baseSha'] ?? $query['base_sha'] ?? null, $query ) );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['sha'] ?? null, $query['base'] ?? $query['baseSha'] ?? $query['base_sha'] ?? null, array_merge( $query, array( 'response_shape' => 'commit_diff' ) ) ) );
 			return;
 		}
 		if ( 'GET' === $method && 'commits' === $resource && isset( $parts[0], $parts[1] ) && 'diff' === $parts[1] ) {
@@ -432,14 +432,6 @@ class HttpApiServer {
 		}
 		if ( ( 'head-file' === $resource || 'files' === $resource ) && 'HEAD' === $method && isset( $query['path'] ) ) {
 			$this->stream_file( $request, $response, $repo, $query['path'], $query, true );
-			return;
-		}
-		if ( 'files' === $resource && 'GET' === $method && empty( $parts ) && isset( $query['path'] ) ) {
-			if ( $this->store->is_tree_path( $repo, $query['path'], $query ) ) {
-				$this->json( $response, 200, $this->store->list_files( $repo, $query ) );
-				return;
-			}
-			$this->json( $response, 200, $this->store->get_file( $repo, $query['path'], $query ) );
 			return;
 		}
 		if ( 'head-file' === $resource && 'GET' === $method ) {

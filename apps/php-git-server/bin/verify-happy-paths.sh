@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'echo "verify-happy-paths failed at line $LINENO" >&2' ERR
 
 cd "$(dirname "$0")/.."
 
@@ -287,12 +288,6 @@ verify_api_response_body_contracts() {
 		}
 		$excluded = array_fill_keys(array(
 			"GET\t/api/repos/{repo_name}/blame\t200",
-			"GET\t/api/repos/{repo_name}/branches/diff\t200",
-			"GET\t/api/repos/{repo_name}/commit\t200",
-			"GET\t/api/repos/{repo_name}/commits\t200",
-			"GET\t/api/repos/{repo_name}/diff\t200",
-			"GET\t/api/repos/{repo_name}/files\t200",
-			"GET\t/api/repos/{repo_name}/files/metadata\t200",
 			"GET\t/api/repos/{repo_name}/tags\t200",
 		), true);
 
@@ -1026,7 +1021,7 @@ inherit_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
 [[ "$(status_code "$base_url/api/repos/$inherit_fork_repo_id" -H "Authorization: Bearer $inherit_fork_jwt")" == "200" ]]
 [[ "$(json_value default_branch < "$tmp_root/response.txt")" == "develop" ]]
 [[ "$(json_has_field defaultBranch < "$tmp_root/response.txt")" == "false" ]]
-[[ "$(status_code "$base_url/api/repos/$inherit_fork_repo_id/files?path=docs/inherited.txt" -H "Authorization: Bearer $inherit_fork_jwt")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$inherit_fork_repo_id/file?path=docs/inherited.txt" -H "Authorization: Bearer $inherit_fork_jwt")" == "200" ]]
 grep -q 'hello inherited develop' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos" \
@@ -1049,7 +1044,7 @@ encoded_auth_header="Authorization: Bearer $encoded_jwt"
 	-H "$encoded_auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"commitMessage":"encoded repo path","files":[{"path":"docs/encoded.txt","content":"hello encoded repo"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
-[[ "$(status_code "$base_url/api/repos/$encoded_repo_path/files?path=docs/encoded.txt" -H "$encoded_auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$encoded_repo_path/file?path=docs/encoded.txt" -H "$encoded_auth_header")" == "200" ]]
 grep -q 'hello encoded repo' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
@@ -1160,7 +1155,7 @@ grep -q 'legacy-v1' "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d "{\"repo\":\"$tag_fork_repo_id\",\"scopes\":[\"git:read\"],\"ttl\":3600}")" == "200" ]]
 tag_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
-[[ "$(status_code "$base_url/api/repos/$tag_fork_repo_id/files?path=docs/hello.txt" -H "Authorization: Bearer $tag_fork_jwt")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$tag_fork_repo_id/file?path=docs/hello.txt" -H "Authorization: Bearer $tag_fork_jwt")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos" \
@@ -1197,7 +1192,7 @@ mirror_auth_header="Authorization: Bearer $mirror_jwt"
 	-H 'Content-Type: application/json' \
 	-d '{"targetBranch":"main","commitMessage":"mirror write-through","files":[{"path":"docs/mirrored.txt","content":"hello upstream mirror"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 [[ "$(json_value upstreamPush.status < "$tmp_root/response.txt")" == "pushed" ]]
-[[ "$(status_code "$base_url/api/repos/$upstream_repo_id/files?path=docs/mirrored.txt" -H "Authorization: Bearer $upstream_jwt")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$upstream_repo_id/file?path=docs/mirrored.txt" -H "Authorization: Bearer $upstream_jwt")" == "200" ]]
 grep -q 'hello upstream mirror' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$mirror_repo_id" -H "$mirror_auth_header")" == "200" ]]
 [[ "$(json_has_field upstreamPush < "$tmp_root/response.txt")" == "false" ]]
@@ -1213,7 +1208,7 @@ GIT_TERMINAL_PROMPT=0 git push origin HEAD:main >/dev/null
 cd "$tmp_root"
 git_forwarded="0"
 for _ in $(seq 1 10); do
-	if [[ "$(status_code "$base_url/api/repos/$upstream_repo_id/files?path=docs/git-mirrored.txt" -H "Authorization: Bearer $upstream_jwt")" == "200" ]] && grep -q 'hello upstream from git' "$tmp_root/response.txt"; then
+	if [[ "$(status_code "$base_url/api/repos/$upstream_repo_id/file?path=docs/git-mirrored.txt" -H "Authorization: Bearer $upstream_jwt")" == "200" ]] && grep -q 'hello upstream from git' "$tmp_root/response.txt"; then
 		git_forwarded="1"
 		break
 	fi
@@ -1328,13 +1323,13 @@ grep -q 'ref policy rejected push' "$tmp_root/response.txt"
 	-d "{\"repo\":\"$fork_repo_id\",\"scopes\":[\"repo:write\",\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
 fork_jwt="$(json_value token < "$tmp_root/response.txt")"
 fork_auth_header="Authorization: Bearer $fork_jwt"
-[[ "$(status_code "$base_url/api/repos/$fork_repo_id/files?path=docs/hello.txt" -H "$fork_auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$fork_repo_id/file?path=docs/hello.txt" -H "$fork_auth_header")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" -H "$auth_header")" == "200" ]]
 grep -q "$commit_sha" "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs/hello.txt" -H "$auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
 
 file_url="$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt&ref=$file_header_branch"
@@ -1471,7 +1466,7 @@ feature_branch_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
 ephemeral_commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$ephemeral_commit_sha" =~ ^[0-9a-f]{40}$ ]]
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs/ephemeral.txt&ref=scratch&ephemeral=true" -H "$auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/ephemeral.txt&ref=scratch&ephemeral=true" -H "$auth_header")" == "200" ]]
 grep -q 'hello ephemeral' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches?ephemeral=true" -H "$auth_header")" == "200" ]]
@@ -1510,7 +1505,7 @@ fi
 	-d '{"source_branch":"scratch","target_branch":"scratch-promoted"}')" == "200" ]]
 grep -q 'scratch-promoted' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs/ephemeral.txt&ref=scratch-promoted" -H "$auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/ephemeral.txt&ref=scratch-promoted" -H "$auth_header")" == "200" ]]
 grep -q 'hello ephemeral' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" -H "$auth_header")" == "200" ]]
@@ -1518,7 +1513,7 @@ grep -q 'feature' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commit?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 [[ "$(json_value commit.sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
-[[ "$(json_value commit.commit_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(json_path_has_field commit commit_sha < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_value commit.author_name < "$tmp_root/response.txt")" == "Codex" ]]
 [[ "$(json_value commit.author_email < "$tmp_root/response.txt")" == "codex@example.test" ]]
 [[ -n "$(json_value commit.date < "$tmp_root/response.txt")" ]]
@@ -1571,7 +1566,7 @@ merge_commit_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
 [[ "$(json_has_field conflicts < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_path_has_field target previous_sha < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_path_has_field target sha < "$tmp_root/response.txt")" == "false" ]]
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs/merged.txt" -H "$auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/merged.txt" -H "$auth_header")" == "200" ]]
 grep -q 'hello merge' "$tmp_root/response.txt"
 
 blob_data="$(printf 'packed api' | base64 | tr -d '\n')"
@@ -1670,7 +1665,7 @@ grep -q 'hello diff' "$tmp_root/diffed.txt"
 [[ "$(repo_metadata_value "$fork_repo_id" webhook_deliveries.1.event)" == "repo.sync.started" ]]
 [[ "$(repo_metadata_value "$fork_repo_id" webhook_deliveries.1.statusCode)" == "200" ]]
 
-[[ "$(status_code "$base_url/api/repos/$fork_repo_id/files?path=docs/diffed.txt" -H "$fork_auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$fork_repo_id/file?path=docs/diffed.txt" -H "$fork_auth_header")" == "200" ]]
 grep -q 'hello diff' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/blame?path=docs/blame.txt" -H "$auth_header")" == "200" ]]
