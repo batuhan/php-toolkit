@@ -19,16 +19,45 @@ class RemoteRepository {
 		return $this->client->remote_url(
 			$this->id,
 			$options['permissions'] ?? array( 'git:read', 'git:write' ),
-			$options['ttl'] ?? 31536000
+			$options['ttl'] ?? 31536000,
+			$options
 		);
+	}
+
+	public function get_import_remote_url( $options = array() ) {
+		return $this->get_remote_url( array_merge( $options, array( 'import' => true ) ) );
+	}
+
+	public function get_ephemeral_remote_url( $options = array() ) {
+		return $this->get_remote_url( array_merge( $options, array( 'ephemeral' => true ) ) );
+	}
+
+	public function update( $updates ) {
+		$data = $this->client->update_repo( $this->id, $updates );
+		$this->defaultBranch  = $data['defaultBranch'] ?? $data['default_branch'] ?? $this->defaultBranch;
+		$this->default_branch = $this->defaultBranch;
+
+		return $data;
+	}
+
+	public function delete() {
+		return $this->client->delete_repo( $this->id );
 	}
 
 	public function create_commit( $options ) {
 		return new CommitBuilder( $this->client, $this->id, $options );
 	}
 
+	public function create_commit_from_files( $options ) {
+		return $this->client->request_repo( $this->id, 'POST', '/commits', $options, array( 'git:write', 'git:read' ) );
+	}
+
 	public function create_commit_from_diff( $options ) {
-		return $this->client->request_repo( $this->id, 'POST', '/commits/diff', $options, array( 'git:write', 'git:read' ) );
+		return $this->client->request_repo( $this->id, 'POST', '/diff-commit', $options, array( 'git:write', 'git:read' ) );
+	}
+
+	public function create_commit_from_pack( $options ) {
+		return $this->client->request_repo( $this->id, 'POST', '/commit-pack', $options, array( 'git:write', 'git:read' ) );
 	}
 
 	public function list_branches( $options = array() ) {
@@ -41,6 +70,22 @@ class RemoteRepository {
 
 	public function delete_branch( $name ) {
 		return $this->client->request_repo( $this->id, 'DELETE', '/branches/' . rawurlencode( $name ), null, array( 'git:write' ) );
+	}
+
+	public function promote_ephemeral_branch( $source, $target = null, $options = array() ) {
+		return $this->client->request_repo(
+			$this->id,
+			'POST',
+			'/promote-ephemeral-branch',
+			array_merge(
+				$options,
+				array(
+					'source_branch' => $source,
+					'target_branch' => $target ?? $source,
+				)
+			),
+			array( 'git:write', 'git:read' )
+		);
 	}
 
 	public function merge( $options ) {
@@ -59,8 +104,28 @@ class RemoteRepository {
 		return $this->client->request_repo( $this->id, 'GET', '/files' . $this->query( $options ) );
 	}
 
-	public function get_file_stream( $path, $options = array() ) {
+	public function list_files_with_metadata( $options = array() ) {
+		return $this->client->request_repo( $this->id, 'GET', '/list-files-metadata' . $this->query( $options ) );
+	}
+
+	public function get_file( $path, $options = array() ) {
 		return $this->client->request_repo( $this->id, 'GET', '/files' . $this->query( array_merge( $options, array( 'path' => $path ) ) ) );
+	}
+
+	public function get_file_stream( $path, $options = array() ) {
+		return $this->client->request_repo_raw( $this->id, 'GET', '/file' . $this->query( array_merge( $options, array( 'path' => $path ) ) ) );
+	}
+
+	public function head_file( $path, $options = array() ) {
+		return $this->client->request_repo( $this->id, 'GET', '/head-file' . $this->query( array_merge( $options, array( 'path' => $path ) ) ) );
+	}
+
+	public function get_archive_stream( $options = array() ) {
+		return $this->client->request_repo_raw( $this->id, 'GET', '/archive' . $this->query( $options ) );
+	}
+
+	public function get_blame( $options ) {
+		return $this->client->request_repo( $this->id, 'GET', '/blame' . $this->query( $options ) );
 	}
 
 	public function grep( $pattern, $options = array() ) {
@@ -107,8 +172,8 @@ class RemoteRepository {
 		return $this->client->request_repo( $this->id, 'DELETE', '/credentials/' . rawurlencode( $name ), null, array( 'repo:write' ) );
 	}
 
-	public function pull_upstream() {
-		return $this->client->request_repo( $this->id, 'POST', '/pull-upstream', array(), array( 'git:write' ) );
+	public function pull_upstream( $options = array() ) {
+		return $this->client->request_repo( $this->id, 'POST', '/pull-upstream', $options, array( 'git:write' ) );
 	}
 
 	private function query( $options ) {

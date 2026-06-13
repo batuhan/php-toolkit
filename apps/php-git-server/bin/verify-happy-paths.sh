@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 
 app_dir="$(pwd)"
 base_url="${PHP_GIT_SERVER_BASE_URL:-http://127.0.0.1:8080}"
+sdk_base_url="${PHP_GIT_SERVER_SDK_BASE_URL:-http://127.0.0.1/api}"
 repo_id="e2e/git-cli-$(date +%s)-$$"
 api_repo_id="e2e/api-$(date +%s)-$$"
 fork_repo_id="e2e/fork-$(date +%s)-$$"
@@ -343,6 +344,94 @@ grep -q 'hello diff' "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d '{"include_globs":["docs/**"],"archive":{"prefix":"snapshot/"}}')" == "200" ]]
 tar -tzf "$tmp_root/response.txt" | grep -q 'snapshot/docs/diffed.txt'
+
+dc exec -T \
+	-e PHP_GIT_SERVER_SDK_BASE="$sdk_base_url" \
+	-e PHP_GIT_SERVER_SDK_REPO="$api_repo_id" \
+	-e PHP_GIT_SERVER_SDK_FORK="$fork_repo_id" \
+	app php <<'PHP'
+<?php
+require 'vendor/autoload.php';
+
+use PhpGitServer\Config;
+use WordPress\PhpGitServer\Client;
+
+$assert = static function ( $condition, $message ) {
+	if ( ! $condition ) {
+		fwrite( STDERR, $message . PHP_EOL );
+		exit( 1 );
+	}
+};
+
+$config = Config::fromEnvironment();
+$client = new Client(
+	array(
+		'name'    => 'php-git-server',
+		'key'     => (string) file_get_contents( $config->jwtPrivateKeyFile ),
+		'baseUrl' => getenv( 'PHP_GIT_SERVER_SDK_BASE' ),
+	)
+);
+$repo = $client->find_one( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_REPO' ) ) );
+$assert( null !== $repo, 'SDK find_one did not return repository' );
+$assert( str_contains( $repo->get_import_remote_url(), '+import.git' ), 'SDK import URL missing namespace suffix' );
+$assert( str_contains( $repo->get_ephemeral_remote_url(), '+ephemeral.git' ), 'SDK ephemeral URL missing namespace suffix' );
+$assert( str_contains( $repo->get_remote_url( array( 'refPolicies' => array( array( 'pattern' => 'main', 'ops' => array( 'no-push' ) ) ) ) ), '.git' ), 'SDK remote URL was not generated' );
+
+$file = $repo->get_file( 'docs/hello.txt' );
+$assert( ( $file['content'] ?? '' ) === 'hello api', 'SDK JSON file read failed' );
+$assert( $repo->get_file_stream( 'docs/hello.txt' ) === 'hello api', 'SDK raw file read failed' );
+$head = $repo->head_file( 'docs/hello.txt' );
+$assert( (int) ( $head['size'] ?? 0 ) === 9, 'SDK head_file returned wrong size' );
+$metadata = $repo->list_files_with_metadata( array( 'path' => 'docs' ) );
+$metadata_files = $metadata['files'] ?? $metadata['items'] ?? array();
+$assert(
+	(bool) array_filter(
+		$metadata_files,
+		static fn ( $entry ) => ( $entry['path'] ?? '' ) === 'docs/hello.txt'
+	),
+	'SDK metadata listing did not include docs/hello.txt'
+);
+$blame = $repo->get_blame( array( 'path' => 'docs/blame.txt', 'range' => '2,+1' ) );
+$assert( ( $blame['lines'][0]['author_name'] ?? '' ) === 'Beta Author', 'SDK blame did not return historical author' );
+$archive = $repo->get_archive_stream( array( 'include_globs' => array( 'docs/**' ) ) );
+$assert( strlen( $archive ) > 10 && substr( $archive, 0, 2 ) === "\x1f\x8b", 'SDK archive stream was not gzip data' );
+
+$diff = "diff --git a/docs/sdk-diff.txt b/docs/sdk-diff.txt\n"
+	. "new file mode 100644\n"
+	. "--- /dev/null\n"
+	. "+++ b/docs/sdk-diff.txt\n"
+	. "@@ -0,0 +1 @@\n"
+	. "+hello sdk diff\n";
+$diff_result = $repo->create_commit_from_diff(
+	array(
+		'targetBranch'  => 'main',
+		'commitMessage' => 'sdk diff commit',
+		'author'        => array( 'name' => 'Codex', 'email' => 'codex@example.test' ),
+		'diff'          => $diff,
+	)
+);
+$assert( preg_match( '/^[0-9a-f]{40}$/', $diff_result['commitSha'] ?? '' ) === 1, 'SDK diff commit did not return a SHA' );
+
+$ephemeral = $repo->create_commit_from_files(
+	array(
+		'targetBranch'         => 'sdk-scratch',
+		'target_is_ephemeral'  => true,
+		'commitMessage'        => 'sdk ephemeral commit',
+		'author'               => array( 'name' => 'Codex', 'email' => 'codex@example.test' ),
+		'files'                => array( array( 'path' => 'docs/sdk-ephemeral.txt', 'content' => 'hello sdk ephemeral' ) ),
+	)
+);
+$assert( preg_match( '/^[0-9a-f]{40}$/', $ephemeral['commitSha'] ?? '' ) === 1, 'SDK ephemeral commit did not return a SHA' );
+$promoted = $repo->promote_ephemeral_branch( 'sdk-scratch', 'sdk-promoted' );
+$assert( ( $promoted['targetBranch'] ?? $promoted['target_branch'] ?? '' ) === 'sdk-promoted', 'SDK ephemeral promotion returned wrong target' );
+$assert( ( $repo->get_file( 'docs/sdk-ephemeral.txt', array( 'ref' => 'sdk-promoted' ) )['content'] ?? '' ) === 'hello sdk ephemeral', 'SDK promoted file read failed' );
+
+$updated = $repo->update( array( 'defaultBranch' => 'main' ) );
+$assert( ( $updated['defaultBranch'] ?? '' ) === 'main', 'SDK repo update failed' );
+$fork = $client->find_one( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_FORK' ) ) );
+$pulled = $fork->pull_upstream( array( 'ref' => 'main' ) );
+$assert( ( $pulled['status'] ?? '' ) === 'synced', 'SDK pull_upstream failed' );
+PHP
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \
 	-X POST \
