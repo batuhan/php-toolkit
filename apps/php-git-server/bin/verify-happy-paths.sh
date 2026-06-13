@@ -708,7 +708,7 @@ grep -q 'hello api' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=999-1000')" == "416" ]]
 grep -q 'range not satisfiable' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/head-file?path=docs/hello.txt" -I -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -I -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
 grep -qi 'content-range: bytes 0-4/' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs" -H "$auth_header")" == "200" ]]
@@ -850,7 +850,7 @@ json_value commit.payload < "$tmp_root/response.txt" | grep -q 'author Codex <co
 json_value files.0.raw < "$tmp_root/response.txt" | grep -q 'diff --git a/docs/hello.txt b/docs/hello.txt'
 [[ "$(json_value filtered_files < "$tmp_root/response.txt")" == "[]" ]]
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/diff?head=main&base=feature" -H "$auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/diff?branch=main&base=feature" -H "$auth_header")" == "200" ]]
 [[ "$(json_value branch < "$tmp_root/response.txt")" == "main" ]]
 [[ "$(json_value base < "$tmp_root/response.txt")" == "feature" ]]
 [[ "$(json_value stats.files < "$tmp_root/response.txt")" == "0" ]]
@@ -929,7 +929,7 @@ if grep -q "$commit_sha" "$tmp_root/response.txt"; then
 	exit 1
 fi
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/diff?head=$multi_path_diff_sha&path=docs/filter-a.txt&path=docs/filter-b.txt" -H "$auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/diff?sha=$multi_path_diff_sha&path=docs/filter-a.txt&path=docs/filter-b.txt" -H "$auth_header")" == "200" ]]
 [[ "$(json_value stats.files < "$tmp_root/response.txt")" == "2" ]]
 [[ "$(json_value files.0.path < "$tmp_root/response.txt")" == "docs/filter-a.txt" ]]
 [[ "$(json_value files.1.path < "$tmp_root/response.txt")" == "docs/filter-b.txt" ]]
@@ -1262,7 +1262,7 @@ grep -q 'v1' "$tmp_root/response.txt"
 notes_ref_sha="$(json_value new_ref_sha < "$tmp_root/response.txt")"
 [[ "$notes_ref_sha" =~ ^[0-9a-f]{40}$ ]]
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes/$commit_sha" -H "$auth_header")" == "200" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q 'reviewed' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
