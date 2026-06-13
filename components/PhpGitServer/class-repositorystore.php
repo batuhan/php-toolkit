@@ -528,7 +528,16 @@ class RepositoryStore {
 		}
 		unset( $file );
 
-		$response            = $this->strict_paginate( 'files', $files, array_merge( array( 'limit' => 200 ), $options ) );
+		$response            = $this->strict_paginate(
+			'files',
+			$files,
+			array_merge( array( 'limit' => 200 ), $options ),
+			array(
+				'default' => 200,
+				'max'     => 1000,
+				'min'     => 0,
+			)
+		);
 		$response['files']   = array_map(
 			static function ( $file ) {
 				return array(
@@ -548,6 +557,9 @@ class RepositoryStore {
 			if ( ! isset( $response['commits'][ $last_commit_sha ] ) ) {
 				$response['commits'][ $last_commit_sha ] = $this->commit_metadata_summary( $repo, $last_commit_sha );
 			}
+		}
+		if ( array() === $response['commits'] ) {
+			$response['commits'] = (object) array();
 		}
 
 		return $response;
@@ -1758,9 +1770,11 @@ class RepositoryStore {
 	private function list_files_recursive( $id, $options ) {
 		$queue = array( $options['path'] ?? '' );
 		$all   = array();
+		$list_options = $options;
+		unset( $list_options['cursor'], $list_options['limit'] );
 		while ( $queue ) {
 			$path = array_shift( $queue );
-			foreach ( $this->list_files( $id, array_merge( $options, array( 'path' => $path ) ) )['entries'] as $entry ) {
+			foreach ( $this->list_files( $id, array_merge( $list_options, array( 'path' => $path ) ) )['entries'] as $entry ) {
 				$all[] = $entry;
 				if ( 'tree' === $entry['type'] ) {
 					$queue[] = $entry['path'];
@@ -2677,8 +2691,8 @@ class RepositoryStore {
 		);
 	}
 
-	private function strict_paginate( $key, $items, $options ) {
-		$page = $this->strict_page( $items, $options );
+	private function strict_paginate( $key, $items, $options, $limits = array() ) {
+		$page = $this->strict_page( $items, $options, $limits );
 
 		return array(
 			$key        => $page['items'],
@@ -2686,8 +2700,12 @@ class RepositoryStore {
 		) + ( null === $page['next_cursor'] ? array() : array( 'next_cursor' => $page['next_cursor'] ) );
 	}
 
-	private function strict_page( $items, $options ) {
-		$limit  = min( 100, max( 1, (int) ( $options['limit'] ?? 20 ) ) );
+	private function strict_page( $items, $options, $limits = array() ) {
+		$default_limit = (int) ( $limits['default'] ?? 20 );
+		$max_limit     = (int) ( $limits['max'] ?? 100 );
+		$min_limit     = (int) ( $limits['min'] ?? 1 );
+		$limit_value   = array_key_exists( 'limit', $options ) ? $options['limit'] : $default_limit;
+		$limit  = min( $max_limit, max( $min_limit, (int) $limit_value ) );
 		$cursor = $this->strict_cursor_offset( $items, $options['cursor'] ?? 0 );
 		$page   = array_slice( $items, $cursor, $limit );
 		$next   = $cursor + count( $page );
@@ -2725,7 +2743,16 @@ class RepositoryStore {
 	}
 
 	private function files_response( $files, $ref, $options ) {
-		$response = $this->strict_paginate( 'files', $files, $options );
+		$response = $this->strict_paginate(
+			'files',
+			$files,
+			$options,
+			array(
+				'default' => 1000,
+				'max'     => 5000,
+				'min'     => 0,
+			)
+		);
 		$response['entries'] = array_map(
 			static function ( $entry ) {
 				return array(

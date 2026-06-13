@@ -447,7 +447,7 @@ verify_api_response_body_contracts() {
 				"integer" => is_int($value),
 				"null" => $value === null,
 				"number" => is_int($value) || is_float($value),
-				"object" => is_array($value) && !array_is_list($value),
+				"object" => is_array($value) && (!array_is_list($value) || count($value) === 0),
 				"string" => is_string($value),
 				default => true,
 			};
@@ -493,6 +493,21 @@ json_value() {
 		} else {
 			echo $value;
 		}
+	'
+}
+
+json_array_length() {
+	local field="$1"
+	dc exec -T -e JSON_FIELD="$field" app php -r '
+		$value = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+		foreach (explode(".", getenv("JSON_FIELD")) as $part) {
+			if ($part === "") {
+				continue;
+			}
+			$key = ctype_digit($part) ? (int) $part : $part;
+			$value = $value[$key];
+		}
+		echo is_array($value) ? count($value) : 0;
 	'
 }
 
@@ -1356,6 +1371,28 @@ blame_base_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 blame_update_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$blame_update_sha" =~ ^[0-9a-f]{40}$ ]]
 
+bulk_payload="$tmp_root/bulk-files.json"
+{
+	printf '{"commitMessage":"bulk file pagination","files":['
+	first=1
+	for index in $(seq -w 1 105); do
+		if [[ "$first" == "1" ]]; then
+			first=0
+		else
+			printf ','
+		fi
+		printf '{"path":"docs/bulk-%s.txt","content":"bulk %s"}' "$index" "$index"
+	done
+	printf '],"author":{"name":"Codex","email":"codex@example.test"}}'
+} > "$bulk_payload"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	--data-binary "@$bulk_payload")" == "201" ]]
+bulk_commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$bulk_commit_sha" =~ ^[0-9a-f]{40}$ ]]
+
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
@@ -1455,6 +1492,15 @@ grep -qi "x-last-commit-sha: $commit_sha" "$tmp_root/response.txt"
 [[ "$(json_entry_value entries docs/hello.txt type < "$tmp_root/response.txt")" == "blob" ]]
 [[ "$(json_array_contains paths docs/hello.txt < "$tmp_root/response.txt")" == "true" ]]
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs&limit=101" -H "$auth_header")" == "200" ]]
+[[ "$(json_array_length entries < "$tmp_root/response.txt")" == "101" ]]
+[[ "$(json_value has_more < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(json_value next_cursor < "$tmp_root/response.txt")" == "101" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs&limit=0" -H "$auth_header")" == "200" ]]
+[[ "$(json_array_length entries < "$tmp_root/response.txt")" == "0" ]]
+[[ "$(json_value has_more < "$tmp_root/response.txt")" == "true" ]]
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/files/metadata?path=docs" -H "$auth_header")" == "200" ]]
 [[ "$(json_value ref < "$tmp_root/response.txt")" == "main" ]]
 [[ "$(json_entry_value files docs/hello.txt last_commit_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
@@ -1463,6 +1509,15 @@ grep -qi "x-last-commit-sha: $commit_sha" "$tmp_root/response.txt"
 [[ "$(json_entry_value files docs/blame.txt last_commit_sha < "$tmp_root/response.txt")" == "$blame_update_sha" ]]
 [[ -n "$(json_value commits.$commit_sha.message < "$tmp_root/response.txt")" ]]
 [[ "$(json_value commits.$blame_update_sha.message < "$tmp_root/response.txt")" == "blame update" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files/metadata?path=docs&limit=101" -H "$auth_header")" == "200" ]]
+[[ "$(json_array_length files < "$tmp_root/response.txt")" == "101" ]]
+[[ "$(json_value has_more < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(json_value next_cursor < "$tmp_root/response.txt")" == "101" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files/metadata?path=docs&limit=0" -H "$auth_header")" == "200" ]]
+[[ "$(json_array_length files < "$tmp_root/response.txt")" == "0" ]]
+[[ "$(json_value has_more < "$tmp_root/response.txt")" == "true" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/grep" \
 	-X POST \
