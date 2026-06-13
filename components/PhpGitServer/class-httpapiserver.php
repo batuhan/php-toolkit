@@ -38,10 +38,22 @@ class HttpApiServer {
 			}
 			$this->handle_api_request( $request, $response );
 		} catch ( ApiError $e ) {
+			if ( $this->is_lfs_request_path( $path ) ) {
+				$this->lfs_error( $response, $e->status_code, $e->getMessage() );
+				return;
+			}
 			$this->problem( $response, $e->status_code, $e->getMessage(), $path, $e->payload );
 		} catch ( PhpGitServerException $e ) {
+			if ( $this->is_lfs_request_path( $path ) ) {
+				$this->lfs_error( $response, 401, $e->getMessage() );
+				return;
+			}
 			$this->problem( $response, 401, $e->getMessage(), $path );
 		} catch ( Exception $e ) {
+			if ( $this->is_lfs_request_path( $path ) ) {
+				$this->lfs_error( $response, 500, $e->getMessage() );
+				return;
+			}
 			$this->problem( $response, 500, $e->getMessage(), $path );
 		}
 	}
@@ -1041,6 +1053,10 @@ class HttpApiServer {
 		$response->close_writing();
 	}
 
+	private function lfs_error( ResponseWriteStream $response, $status, $message ) {
+		$this->lfs_json( $response, $status, array( 'message' => $message ) );
+	}
+
 	private function problem( ResponseWriteStream $response, $status, $detail, $instance = null, $extra = array() ) {
 		$body = json_encode( $this->problem_payload( $status, $detail, $instance, $extra ) );
 		$response->send_http_code( $status );
@@ -1072,6 +1088,10 @@ class HttpApiServer {
 		return false !== strpos( $path, '.git/info/refs' ) ||
 			false !== strpos( $path, '.git/git-upload-pack' ) ||
 			false !== strpos( $path, '.git/git-receive-pack' );
+	}
+
+	private function is_lfs_request_path( $path ) {
+		return false !== strpos( $path, '.git/info/lfs/' );
 	}
 
 	private function repo_from_git_path( $path ) {

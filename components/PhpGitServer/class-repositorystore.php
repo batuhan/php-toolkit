@@ -1565,6 +1565,9 @@ class RepositoryStore {
 	}
 
 	public function put_lfs_object( $id, $oid, $bytes ) {
+		if ( hash( 'sha256', $bytes ) !== $oid ) {
+			throw new ApiError( 'lfs object oid mismatch', 422 );
+		}
 		$path = $this->lfs_path( $id, $oid );
 		$this->ensure_dir( dirname( $path ) );
 		file_put_contents( $path, $bytes );

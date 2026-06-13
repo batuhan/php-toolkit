@@ -85,4 +85,15 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$this->assertArrayNotHasKey( 'actions', $response['objects'][0] );
 		$this->assertArrayNotHasKey( 'error', $response['objects'][0] );
 	}
+
+	public function test_lfs_object_upload_rejects_oid_mismatch() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+
+		$this->expectException( WordPress\PhpGitServer\ApiError::class );
+		$this->expectExceptionMessage( 'lfs object oid mismatch' );
+
+		$store->put_lfs_object( 'team/project', str_repeat( '0', 64 ), 'not zero hash' );
+	}
 }

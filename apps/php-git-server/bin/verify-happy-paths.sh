@@ -1841,6 +1841,22 @@ grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value objects.0.error.message < "$tmp_root/response.txt")" == "Object does not exist" ]]
 [[ "$(json_path_has_field objects.0 actions < "$tmp_root/response.txt")" == "false" ]]
 
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/$lfs_missing_oid" \
+	-D "$git_headers" \
+	-u "auth:$key")" == "404" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs object not found" ]]
+
+printf 'wrong lfs bytes' > "$tmp_root/lfs-wrong-object.txt"
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/$lfs_missing_oid" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X PUT \
+	-H 'Content-Type: application/octet-stream' \
+	--data-binary "@$tmp_root/lfs-wrong-object.txt")" == "422" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs object oid mismatch" ]]
+
 curl -sS -u "auth:$key" "$base_url/$api_repo_id/info/lfs/objects/$lfs_oid" -o "$tmp_root/lfs-downloaded.txt"
 cmp "$tmp_root/lfs-object.txt" "$tmp_root/lfs-downloaded.txt"
 
