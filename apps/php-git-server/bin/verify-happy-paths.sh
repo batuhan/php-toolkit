@@ -1123,6 +1123,7 @@ file_header_branch="file-header-parity"
 	-H 'Content-Type: application/json' \
 	-d "{\"target_branch\":\"$file_header_branch\",\"base_ref\":\"main\"}")" == "200" ]]
 [[ "$(json_value target_branch < "$tmp_root/response.txt")" == "$file_header_branch" ]]
+[[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
 	-X POST \
 	-H "$auth_header" \
@@ -1131,6 +1132,28 @@ file_header_branch="file-header-parity"
 file_header_head_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$file_header_head_sha" =~ ^[0-9a-f]{40}$ ]]
 [[ "$file_header_head_sha" != "$commit_sha" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"target_branch\":\"preferred-base-branch\",\"preferred_base\":\"$file_header_branch\"}")" == "200" ]]
+[[ "$(json_value target_branch < "$tmp_root/response.txt")" == "preferred-base-branch" ]]
+[[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$file_header_head_sha" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"target_branch\":\"preferred-base-branch\",\"base_ref\":\"main\"}")" == "409" ]]
+grep -q 'branch already exists' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"target_branch\":\"preferred-base-branch\",\"base_ref\":\"main\",\"force\":true}")" == "200" ]]
+[[ "$(json_value target_branch < "$tmp_root/response.txt")" == "preferred-base-branch" ]]
+[[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commit?sha=preferred-base-branch" -H "$auth_header")" == "200" ]]
+[[ "$(json_value commit.sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
 	-X POST \

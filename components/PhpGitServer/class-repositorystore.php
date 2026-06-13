@@ -205,10 +205,17 @@ class RepositoryStore {
 		$repo             = $this->get_repo( $id );
 		$target_ephemeral = $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' ) || $this->bool_option( $options, 'ephemeral' );
 		$base_ephemeral   = $this->bool_option( $options, 'base_is_ephemeral' ) || $this->bool_option( $options, 'baseIsEphemeral' ) || $this->bool_option( $options, 'ephemeral_base' ) || $this->bool_option( $options, 'ephemeralBase' );
-		$base_ref         = $from ?? $options['base_ref'] ?? $options['baseRef'] ?? $options['base_branch'] ?? $options['baseBranch'] ?? null;
+		$base_ref         = $from ?? $options['base_ref'] ?? $options['baseRef'] ?? $options['base_branch'] ?? $options['baseBranch'] ?? $options['preferred_base'] ?? $options['preferredBase'] ?? null;
 		$sha              = $base_ref ? $this->resolve_ref( $repo, $base_ref, array( 'ephemeral' => $base_ephemeral ) ) : $repo->get_branch_tip( 'HEAD' );
 		$target_ref       = $this->branch_ref( $name, $target_ephemeral );
-		$repo->create_branch( $target_ref, $sha );
+		if ( $repo->branch_exists( $target_ref ) ) {
+			if ( ! $this->bool_option( $options, 'force' ) ) {
+				throw new ApiError( 'branch already exists', 409 );
+			}
+			$repo->set_branch_tip( $target_ref, $sha );
+		} else {
+			$repo->create_branch( $target_ref, $sha );
+		}
 
 		return array(
 			'commit_sha'          => $sha,
