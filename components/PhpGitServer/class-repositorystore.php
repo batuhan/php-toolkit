@@ -445,17 +445,32 @@ class RepositoryStore {
 		$oid        = $repo->find_hash_by_path( $path, $commit_sha );
 		$object     = $repo->read_object( $oid );
 		$content    = $object->consume_all();
-		$commit     = $repo->read_object( $commit_sha )->as_commit();
+		$last_commits = $this->last_touch_commits_for_files(
+			$repo,
+			$commit_sha,
+			array(
+				array(
+					'path' => $path,
+					'sha'  => $oid,
+					'type' => 'blob',
+				),
+			)
+		);
+		$last_commit_sha = $last_commits[ $path ] ?? $commit_sha;
+		$last_commit     = $repo->read_object( $last_commit_sha )->as_commit();
 
 		return array(
-			'path'        => $path,
-			'sha'         => $oid,
-			'content'     => $content,
-			'encoding'    => 'utf-8',
-			'size'        => strlen( $content ),
-			'etag'        => '"' . $oid . '"',
-			'lastModified' => $this->http_date_for_git_time( $commit->committer_date ),
-			'contentType' => $this->content_type_for_path( $path ),
+			'path'            => $path,
+			'sha'             => $oid,
+			'blob_sha'        => $oid,
+			'last_commit_sha' => $last_commit_sha,
+			'commit_sha'      => $commit_sha,
+			'content'         => $content,
+			'encoding'        => 'utf-8',
+			'size'            => strlen( $content ),
+			'etag'            => '"' . $oid . '"',
+			'lastModified'    => $this->http_date_for_git_time( $last_commit->committer_date ),
+			'contentType'     => $this->content_type_for_path( $path ),
 		);
 	}
 

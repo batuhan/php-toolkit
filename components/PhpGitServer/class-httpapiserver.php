@@ -756,6 +756,8 @@ class HttpApiServer {
 		$response->send_header( 'Content-Type', $file['contentType'] ?? 'application/octet-stream' );
 		$response->send_header( 'ETag', $file['etag'] );
 		$response->send_header( 'Last-Modified', $file['lastModified'] );
+		$response->send_header( 'X-Blob-Sha', $file['blob_sha'] ?? $file['sha'] ?? '' );
+		$response->send_header( 'X-Last-Commit-Sha', $file['last_commit_sha'] ?? $file['commit_sha'] ?? '' );
 		if ( 206 === $status ) {
 			$response->send_header( 'Content-Range', 'bytes ' . $content_start . '-' . $content_end . '/' . strlen( $content ) );
 		}
@@ -843,6 +845,8 @@ class HttpApiServer {
 		$response->send_header( 'Accept-Ranges', 'bytes' );
 		$response->send_header( 'ETag', $file['etag'] );
 		$response->send_header( 'Last-Modified', $file['lastModified'] );
+		$response->send_header( 'X-Blob-Sha', $file['blob_sha'] ?? $file['sha'] ?? '' );
+		$response->send_header( 'X-Last-Commit-Sha', $file['last_commit_sha'] ?? $file['commit_sha'] ?? '' );
 		$response->close_writing();
 	}
 
@@ -852,6 +856,8 @@ class HttpApiServer {
 		$response->send_header( 'Accept-Ranges', 'bytes' );
 		$response->send_header( 'ETag', $file['etag'] );
 		$response->send_header( 'Last-Modified', $file['lastModified'] );
+		$response->send_header( 'X-Blob-Sha', $file['blob_sha'] ?? $file['sha'] ?? '' );
+		$response->send_header( 'X-Last-Commit-Sha', $file['last_commit_sha'] ?? $file['commit_sha'] ?? '' );
 		$response->send_header( 'Content-Type', 'application/problem+json' );
 		$response->send_header( 'Content-Length', $headers_only ? 0 : strlen( $body ) );
 		if ( ! $headers_only ) {
@@ -867,6 +873,8 @@ class HttpApiServer {
 		$response->send_header( 'Content-Range', 'bytes */' . $size );
 		$response->send_header( 'ETag', $file['etag'] );
 		$response->send_header( 'Last-Modified', $file['lastModified'] );
+		$response->send_header( 'X-Blob-Sha', $file['blob_sha'] ?? $file['sha'] ?? '' );
+		$response->send_header( 'X-Last-Commit-Sha', $file['last_commit_sha'] ?? $file['commit_sha'] ?? '' );
 		$response->send_header( 'Content-Type', 'application/problem+json' );
 		$response->send_header( 'Content-Length', $headers_only ? 0 : strlen( $body ) );
 		if ( ! $headers_only ) {

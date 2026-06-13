@@ -654,6 +654,22 @@ grep -q 'hello inherited develop' "$tmp_root/response.txt"
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
 
+file_header_branch="file-header-parity"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"target_branch\":\"$file_header_branch\",\"base_ref\":\"main\"}")" == "200" ]]
+[[ "$(json_value target_branch < "$tmp_root/response.txt")" == "$file_header_branch" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"targetBranch\":\"$file_header_branch\",\"commitMessage\":\"file header branch tip\",\"files\":[{\"path\":\"docs/header-only.txt\",\"content\":\"new branch tip\"}],\"author\":{\"name\":\"Codex\",\"email\":\"codex@example.test\"}}")" == "201" ]]
+file_header_head_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$file_header_head_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$file_header_head_sha" != "$commit_sha" ]]
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
 	-X POST \
 	-H "$auth_header" \
@@ -914,45 +930,64 @@ grep -q "$commit_sha" "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs/hello.txt" -H "$auth_header")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
 
-curl -sS -H "$auth_header" "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -o "$tmp_root/file-stream.txt"
+file_url="$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt&ref=$file_header_branch"
+
+curl -sS -H "$auth_header" "$file_url" -o "$tmp_root/file-stream.txt"
 grep -q 'hello api' "$tmp_root/file-stream.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -I -H "$auth_header")" == "200" ]]
+[[ "$(status_code "$file_url" -I -H "$auth_header")" == "200" ]]
 grep -qi 'etag:' "$tmp_root/response.txt"
+grep -qi 'x-blob-sha:' "$tmp_root/response.txt"
+grep -qi 'x-last-commit-sha:' "$tmp_root/response.txt"
 file_etag="$(awk 'tolower($0) ~ /^etag:/ { sub(/\r$/, ""); sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$tmp_root/response.txt")"
 file_last_modified="$(awk 'tolower($0) ~ /^last-modified:/ { sub(/\r$/, ""); sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$tmp_root/response.txt")"
+file_blob_sha="$(awk 'tolower($0) ~ /^x-blob-sha:/ { sub(/\r$/, ""); sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$tmp_root/response.txt")"
+file_last_commit_sha="$(awk 'tolower($0) ~ /^x-last-commit-sha:/ { sub(/\r$/, ""); sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' "$tmp_root/response.txt")"
 [[ -n "$file_etag" ]]
 [[ -n "$file_last_modified" ]]
+[[ -n "$file_blob_sha" ]]
+file_etag_sha="${file_etag#\"}"
+file_etag_sha="${file_etag_sha%\"}"
+[[ "$file_blob_sha" == "$file_etag_sha" ]]
+[[ "$file_last_commit_sha" == "$commit_sha" ]]
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H "If-None-Match: $file_etag")" == "304" ]]
+file_headers="$tmp_root/file-headers.txt"
+
+[[ "$(status_code "$file_url" -D "$file_headers" -H "$auth_header" -H "If-None-Match: $file_etag")" == "304" ]]
 [[ ! -s "$tmp_root/response.txt" ]]
+grep -qi "x-blob-sha: $file_blob_sha" "$file_headers"
+grep -qi "x-last-commit-sha: $commit_sha" "$file_headers"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H "If-Modified-Since: $file_last_modified")" == "304" ]]
+[[ "$(status_code "$file_url" -D "$file_headers" -H "$auth_header" -H "If-Modified-Since: $file_last_modified")" == "304" ]]
 [[ ! -s "$tmp_root/response.txt" ]]
+grep -qi "x-blob-sha: $file_blob_sha" "$file_headers"
+grep -qi "x-last-commit-sha: $commit_sha" "$file_headers"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H "If-Match: $file_etag")" == "200" ]]
+[[ "$(status_code "$file_url" -H "$auth_header" -H "If-Match: $file_etag")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'If-Match: "not-current"')" == "412" ]]
+[[ "$(status_code "$file_url" -H "$auth_header" -H 'If-Match: "not-current"')" == "412" ]]
 grep -q 'precondition failed' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'If-Unmodified-Since: Sat, 01 Jan 2000 00:00:00 GMT')" == "412" ]]
+[[ "$(status_code "$file_url" -H "$auth_header" -H 'If-Unmodified-Since: Sat, 01 Jan 2000 00:00:00 GMT')" == "412" ]]
 grep -q 'precondition failed' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
+[[ "$(status_code "$file_url" -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
 [[ "$(cat "$tmp_root/response.txt")" == "hello" ]]
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=0-4' -H "If-Range: $file_etag")" == "206" ]]
+[[ "$(status_code "$file_url" -H "$auth_header" -H 'Range: bytes=0-4' -H "If-Range: $file_etag")" == "206" ]]
 [[ "$(cat "$tmp_root/response.txt")" == "hello" ]]
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=0-4' -H 'If-Range: "not-current"')" == "200" ]]
+[[ "$(status_code "$file_url" -H "$auth_header" -H 'Range: bytes=0-4' -H 'If-Range: "not-current"')" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header" -H 'Range: bytes=999-1000')" == "416" ]]
+[[ "$(status_code "$file_url" -H "$auth_header" -H 'Range: bytes=999-1000')" == "416" ]]
 grep -q 'range not satisfiable' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -I -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
+[[ "$(status_code "$file_url" -I -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
 grep -qi 'content-range: bytes 0-4/' "$tmp_root/response.txt"
+grep -qi "x-blob-sha: $file_blob_sha" "$tmp_root/response.txt"
+grep -qi "x-last-commit-sha: $commit_sha" "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs" -H "$auth_header")" == "200" ]]
 [[ "$(json_value ref < "$tmp_root/response.txt")" == "main" ]]
