@@ -26,12 +26,20 @@ class GitEndpoint {
 	}
 
 	public function handle_request( $path, $request_bytes, ResponseWriteStream $http_response ) {
+		if ( preg_match( '#^/info/refs\?service=#', $path ) && ! in_array( $path, array( '/info/refs?service=git-upload-pack', '/info/refs?service=git-receive-pack' ), true ) ) {
+			$this->send_forbidden_service( $http_response );
+			return null;
+		}
+
 		$git_response = new GitProtocolEncoderPipe();
 		$result = null;
 		switch ( $path ) {
 			case '/HEAD':
 				// $this->handle_head_request($request_bytes, $git_response);.
 				break;
+			case '/info/refs':
+				$this->send_dumb_info_refs( $http_response );
+				return null;
 			case '/info/refs?service=git-upload-pack':
 				$this->send_protocol_v2_headers( $http_response, 'git-upload-pack' );
 				$git_response->append_packet_lines(
@@ -102,6 +110,37 @@ class GitEndpoint {
 		$http_response->close_writing();
 
 		return $result;
+	}
+
+	private function send_dumb_info_refs( ResponseWriteStream $response ) {
+		$refs = array();
+		foreach ( $this->repository->list_refs() as $ref_name => $ref_hash ) {
+			$logical_ref_name = $this->logical_ref_name( $ref_name );
+			if ( null === $logical_ref_name || 'HEAD' === $logical_ref_name ) {
+				continue;
+			}
+			$refs[ $logical_ref_name ] = $ref_hash;
+		}
+		ksort( $refs, SORT_STRING );
+
+		$body = '';
+		foreach ( $refs as $ref_name => $ref_hash ) {
+			$body .= $ref_hash . "\t" . $ref_name . "\n";
+		}
+
+		$response->send_http_code( 200 );
+		$response->send_header( 'Content-Type', 'text/plain; charset=utf-8' );
+		$response->send_header( 'Cache-Control', 'no-cache' );
+		$response->append_bytes( $body );
+		$response->close_writing();
+	}
+
+	private function send_forbidden_service( ResponseWriteStream $response ) {
+		$response->send_http_code( 403 );
+		$response->send_header( 'Content-Type', 'text/plain; charset=utf-8' );
+		$response->send_header( 'Cache-Control', 'no-cache' );
+		$response->append_bytes( "forbidden service\n" );
+		$response->close_writing();
 	}
 
 	private function send_protocol_v2_headers( ResponseWriteStream $response, $service ) {

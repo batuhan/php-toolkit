@@ -508,10 +508,28 @@ git remote add origin "$base_url/$repo_id"
 [[ "$(git remote get-url origin)" == "$base_url/$repo_id" ]]
 git remote set-url origin "${base_url/http:\/\//http:\/\/auth:$key@}/$repo_id"
 GIT_TERMINAL_PROMPT=0 git push -u origin main >/dev/null
+initial_commit_sha="$(git rev-parse HEAD)"
 
 cd "$tmp_root"
 GIT_TERMINAL_PROMPT=0 git clone "${base_url/http:\/\//http:\/\/auth:$key@}/$repo_id" "$clone_repo" >/dev/null
 grep -q 'hello php git server' "$clone_repo/README.md"
+
+[[ "$(status_code "$base_url/$repo_id/info/refs" -D "$git_headers" -u "auth:$key")" == "200" ]]
+grep -qi '^Content-Type: text/plain; charset=utf-8' "$git_headers"
+grep -qi '^Cache-Control: no-cache' "$git_headers"
+grep -q "${initial_commit_sha}[[:space:]]refs/heads/main" "$tmp_root/response.txt"
+if grep -q 'HEAD' "$tmp_root/response.txt"; then
+	echo "dumb Git info/refs included HEAD" >&2
+	exit 1
+fi
+if grep -qi '^Content-Type: application/x-git-' "$git_headers"; then
+	echo "dumb Git info/refs used a smart Git content type" >&2
+	exit 1
+fi
+
+[[ "$(status_code "$base_url/$repo_id/info/refs?service=git-not-real" -D "$git_headers" -u "auth:$key")" == "403" ]]
+grep -qi '^Content-Type: text/plain; charset=utf-8' "$git_headers"
+grep -q 'forbidden service' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \

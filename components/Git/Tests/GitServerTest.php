@@ -575,6 +575,58 @@ RESPONSE
 		}
 	}
 
+	public function test_dumb_info_refs_returns_plaintext_refs() {
+		$response = $this->response_writer();
+
+		$this->server->handle_request( '/info/refs', '', $response );
+		$body = $response->get_buffered_body();
+
+		$headers = $response->get_buffered_headers();
+		$this->assertSame( 200, $response->http_code );
+		$this->assertSame( 'text/plain; charset=utf-8', $headers['Content-Type'] ?? null );
+		$this->assertSame( 'no-cache', $headers['Cache-Control'] ?? null );
+		$this->assertStringContainsString( $this->main_branch_oid . "\trefs/heads/main\n", $body );
+		$this->assertStringNotContainsString( "\tHEAD\n", $body );
+		$this->assertStringNotContainsString( 'application/x-git-', $headers['Content-Type'] ?? '' );
+
+		$lines = array_values( array_filter( explode( "\n", trim( $body ) ) ) );
+		$ref_names = array_map(
+			static function ( $line ) {
+				return explode( "\t", $line, 2 )[1] ?? '';
+			},
+			$lines
+		);
+		$sorted = $ref_names;
+		sort( $sorted, SORT_STRING );
+		$this->assertSame( $sorted, $ref_names );
+	}
+
+	public function test_unknown_smart_info_refs_service_returns_forbidden() {
+		$response = $this->response_writer();
+
+		$this->server->handle_request( '/info/refs?service=git-not-real', '', $response );
+		$body = $response->get_buffered_body();
+
+		$headers = $response->get_buffered_headers();
+		$this->assertSame( 403, $response->http_code );
+		$this->assertSame( 'text/plain; charset=utf-8', $headers['Content-Type'] ?? null );
+		$this->assertSame( "forbidden service\n", $body );
+	}
+
+	private function response_writer() {
+		return new class() extends BufferingResponseWriter {
+			public $http_code = 200;
+
+			public function send_http_code( $code ) {
+				$this->http_code = $code;
+				parent::send_http_code( $code );
+			}
+
+			public function close_writing(): void {
+			}
+		};
+	}
+
 	public function assertBinaryEquals( $expected, $actual, $message = null ) {
 		$this->assertEquals(
 			var_export( $expected, true ),
