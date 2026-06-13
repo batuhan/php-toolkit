@@ -410,7 +410,13 @@ class HttpApiServer {
 		if ( $query ) {
 			$path .= '?' . $query;
 		}
-		$endpoint->handle_request( $path, $request->body_stream ? $request->body_stream->consume_all() : '', $response );
+		$result = $endpoint->handle_request( $path, $request->body_stream ? $request->body_stream->consume_all() : '', $response );
+		if ( is_array( $result ) && '/git-receive-pack' === $path ) {
+			$this->store->dispatch_push_webhooks( $repo_id, $result['ref'] ?? null, $result['before'] ?? null, $result['after'] ?? null );
+			if ( 'import' === $namespace ) {
+				$this->store->mark_import_archival_queued( $repo_id, $result );
+			}
+		}
 	}
 
 	private function handle_lfs_request( IncomingRequest $request, ResponseWriteStream $response ) {

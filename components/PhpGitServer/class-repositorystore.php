@@ -26,6 +26,7 @@ class RepositoryStore {
 		$this->ensure_dir( $repo_path );
 		$default_branch = $options['default_branch'] ?? $options['defaultBranch'] ?? 'main';
 		$base_repo      = $options['base_repo'] ?? $options['baseRepo'] ?? null;
+		$webhooks       = $options['webhooks'] ?? array();
 		$repo           = new GitRepository(
 			LocalFilesystem::create( $repo_path . '/git' ),
 			array( 'default_branch' => $default_branch )
@@ -42,6 +43,9 @@ class RepositoryStore {
 				'created_at'     => gmdate( 'c' ),
 				'updated_at'     => gmdate( 'c' ),
 				'base_repo'      => $base_repo,
+				'webhooks'       => is_array( $webhooks ) ? array_values( $webhooks ) : array(),
+				'webhook_deliveries' => array(),
+				'import_archival' => null,
 				'credentials'    => array(),
 				'notes'          => array(),
 				'deleted'        => false,
@@ -67,6 +71,9 @@ class RepositoryStore {
 			'defaultBranch' => $metadata['default_branch'],
 			'default_branch' => $metadata['default_branch'],
 			'baseRepo'      => $metadata['base_repo'] ?? null,
+			'webhooks'      => $this->public_webhooks( $metadata['webhooks'] ?? array() ),
+			'webhookDeliveries' => $metadata['webhook_deliveries'] ?? array(),
+			'importArchival' => $metadata['import_archival'] ?? null,
 			'createdAt'     => $metadata['created_at'] ?? null,
 			'updatedAt'     => $metadata['updated_at'] ?? null,
 		);
@@ -79,6 +86,12 @@ class RepositoryStore {
 		}
 		if ( array_key_exists( 'baseRepo', $updates ) ) {
 			$metadata['base_repo'] = $updates['baseRepo'];
+		}
+		if ( array_key_exists( 'base_repo', $updates ) ) {
+			$metadata['base_repo'] = $updates['base_repo'];
+		}
+		if ( array_key_exists( 'webhooks', $updates ) ) {
+			$metadata['webhooks'] = is_array( $updates['webhooks'] ) ? array_values( $updates['webhooks'] ) : array();
 		}
 		$metadata['updated_at'] = gmdate( 'c' );
 		$this->write_metadata( $id, $metadata );
@@ -204,6 +217,7 @@ class RepositoryStore {
 			$base_ref = $options['baseBranch'] ?? $options['base_branch'] ?? $this->read_metadata( $id )['default_branch'];
 			$repo->set_branch_tip( $target_ref, $this->resolve_ref( $repo, $base_ref, array( 'ephemeral' => $base_ephemeral ) ) );
 		}
+		$parent = $repo->get_branch_tip( $target_ref );
 		$previous_head = $repo->get_branch_tip( 'HEAD', array( 'follow_symrefs' => false ) );
 		$repo->checkout( $target_ref );
 		$updates = array();
@@ -235,6 +249,7 @@ class RepositoryStore {
 			)
 		);
 		$repo->checkout( $previous_head );
+		$this->dispatch_push_webhooks( $id, $target_ref, $parent, $commit_sha );
 
 		return array(
 			'commitSha'     => $commit_sha,
@@ -1018,6 +1033,67 @@ class RepositoryStore {
 		return file_get_contents( $path );
 	}
 
+	public function mark_import_archival_queued( $id, $details = array() ) {
+		$metadata = $this->read_metadata( $id );
+		$metadata['import_archival'] = array(
+			'status'   => 'queued',
+			'queuedAt' => gmdate( 'c' ),
+			'ref'      => $details['ref'] ?? null,
+			'before'   => $details['before'] ?? null,
+			'after'    => $details['after'] ?? null,
+		);
+		$metadata['updated_at'] = gmdate( 'c' );
+		$this->write_metadata( $id, $metadata );
+
+		return $metadata['import_archival'];
+	}
+
+	public function dispatch_push_webhooks( $id, $ref, $before, $after ) {
+		return $this->dispatch_webhooks(
+			$id,
+			'push',
+			array(
+				'repository' => array(
+					'id'  => $id,
+					'url' => $id,
+				),
+				'ref'       => $ref,
+				'before'    => $before,
+				'after'     => $after,
+				'pushed_at' => gmdate( 'c' ),
+			)
+		);
+	}
+
+	public function dispatch_webhooks( $id, $event, $payload ) {
+		$metadata = $this->read_metadata( $id );
+		$webhooks = is_array( $metadata['webhooks'] ?? null ) ? $metadata['webhooks'] : array();
+		if ( empty( $webhooks ) ) {
+			return array();
+		}
+		$deliveries = array();
+		foreach ( $webhooks as $index => $webhook ) {
+			if ( ! is_array( $webhook ) || empty( $webhook['url'] ) ) {
+				continue;
+			}
+			$events = $webhook['events'] ?? array( 'push' );
+			if ( is_string( $events ) ) {
+				$events = array( $events );
+			}
+			if ( ! in_array( $event, $events, true ) && ! in_array( '*', $events, true ) ) {
+				continue;
+			}
+			$deliveries[] = $this->deliver_webhook( $event, $payload, $webhook, $index );
+		}
+		if ( ! empty( $deliveries ) ) {
+			$metadata['webhook_deliveries'] = array_slice( array_merge( $deliveries, $metadata['webhook_deliveries'] ?? array() ), 0, 20 );
+			$metadata['updated_at'] = gmdate( 'c' );
+			$this->write_metadata( $id, $metadata );
+		}
+
+		return $deliveries;
+	}
+
 	private function list_files_recursive( $id, $options ) {
 		$queue = array( $options['path'] ?? '' );
 		$all   = array();
@@ -1032,6 +1108,70 @@ class RepositoryStore {
 		}
 
 		return $all;
+	}
+
+	private function public_webhooks( $webhooks ) {
+		$public = array();
+		foreach ( is_array( $webhooks ) ? $webhooks : array() as $webhook ) {
+			if ( ! is_array( $webhook ) ) {
+				continue;
+			}
+			$item = $webhook;
+			unset( $item['secret'] );
+			$public[] = $item;
+		}
+
+		return $public;
+	}
+
+	private function deliver_webhook( $event, $payload, $webhook, $index ) {
+		$body = json_encode( $payload );
+		$timestamp = time();
+		$secret = (string) ( $webhook['secret'] ?? '' );
+		$signature = hash_hmac( 'sha256', $timestamp . '.' . $body, $secret );
+		$headers = array(
+			'Content-Type: application/json',
+			'User-Agent: Pierre-Webhook/1.0',
+			'X-Pierre-Event: ' . $event,
+			'X-Pierre-Signature: t=' . $timestamp . ',sha256=' . $signature,
+		);
+		$status = 0;
+		$error = null;
+		$result = @file_get_contents(
+			$webhook['url'],
+			false,
+			stream_context_create(
+				array(
+					'http' => array(
+						'method'        => 'POST',
+						'header'        => implode( "\r\n", $headers ),
+						'content'       => $body,
+						'timeout'       => (float) ( $webhook['timeout'] ?? 2 ),
+						'ignore_errors' => true,
+					),
+				)
+			)
+		);
+		unset( $result );
+		foreach ( $http_response_header ?? array() as $header ) {
+			if ( preg_match( '#^HTTP/\S+\s+(\d+)#', $header, $matches ) ) {
+				$status = (int) $matches[1];
+				break;
+			}
+		}
+		if ( 0 === $status ) {
+			$error = 'delivery failed';
+		}
+
+		return array(
+			'event'       => $event,
+			'url'         => $webhook['url'],
+			'webhookId'   => $webhook['id'] ?? (string) $index,
+			'statusCode'  => $status,
+			'ok'          => $status >= 200 && $status < 300,
+			'deliveredAt' => gmdate( 'c' ),
+			'error'       => $error,
+		);
 	}
 
 	private function diff_paths_from_options( $options ) {

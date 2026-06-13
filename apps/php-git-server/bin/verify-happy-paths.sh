@@ -135,7 +135,7 @@ grep -q 'missing token' "$tmp_root/response.txt"
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$api_repo_id\",\"defaultBranch\":\"main\"}")" == "201" ]]
+	-d "{\"id\":\"$api_repo_id\",\"defaultBranch\":\"main\",\"webhooks\":[{\"id\":\"health\",\"url\":\"http://127.0.0.1/health\",\"secret\":\"happy-path-webhook-secret\",\"events\":[\"push\"]}]}")" == "201" ]]
 grep -q "\"id\": \"$api_repo_id\"" "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/tokens/exchange" \
@@ -161,6 +161,24 @@ auth_header="Authorization: Bearer $jwt"
 	-d '{"commitMessage":"api commit","files":[{"path":"docs/hello.txt","content":"hello api"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
+[[ "$(json_value webhooks.0.id < "$tmp_root/response.txt")" == "health" ]]
+if grep -q 'happy-path-webhook-secret' "$tmp_root/response.txt"; then
+	echo "repo metadata exposed webhook secret" >&2
+	exit 1
+fi
+[[ "$(json_value webhookDeliveries.0.event < "$tmp_root/response.txt")" == "push" ]]
+[[ "$(json_value webhookDeliveries.0.statusCode < "$tmp_root/response.txt")" == "200" ]]
+[[ "$(json_value webhookDeliveries.0.ok < "$tmp_root/response.txt")" == "true" ]]
+
+cd "$push_repo"
+git remote add import "${base_url/http:\/\//http:\/\/auth:$key@}/$api_repo_id+import.git"
+GIT_TERMINAL_PROMPT=0 git push import HEAD:refs/heads/imported-cli >/dev/null
+cd "$tmp_root"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
+[[ "$(json_value importArchival.status < "$tmp_root/response.txt")" == "queued" ]]
+[[ "$(json_value importArchival.ref < "$tmp_root/response.txt")" == "refs/heads/imported-cli" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
 	-X POST \

@@ -27,6 +27,7 @@ class GitEndpoint {
 
 	public function handle_request( $path, $request_bytes, ResponseWriteStream $http_response ) {
 		$git_response = new GitProtocolEncoderPipe();
+		$result = null;
 		switch ( $path ) {
 			case '/HEAD':
 				// $this->handle_head_request($request_bytes, $git_response);.
@@ -81,7 +82,7 @@ class GitEndpoint {
 				$this->send_protocol_v2_headers( $http_response, 'git-receive-pack' );
 				$http_response->send_header( 'Content-Type', 'application/x-git-receive-pack-result' );
 				$http_response->send_header( 'Cache-Control', 'no-cache' );
-				$this->handle_push_request( $request_bytes, $git_response );
+				$result = $this->handle_push_request( $request_bytes, $git_response );
 				$git_response->close_writing();
 				break;
 			default:
@@ -99,6 +100,8 @@ class GitEndpoint {
 			$http_response->append_bytes( $git_response->consume( $available ) );
 		}
 		$http_response->close_writing();
+
+		return $result;
 	}
 
 	private function send_protocol_v2_headers( ResponseWriteStream $response, $service ) {
@@ -446,6 +449,11 @@ class GitEndpoint {
 			}
 			if ( $this->repository->delete_branch( $storage_ref_name ) ) {
 				$git_response->append_packet_line( "ok $ref_name\n" );
+				return array(
+					'ref'    => $ref_name,
+					'before' => $old_oid,
+					'after'  => $new_oid,
+				);
 			} else {
 				$git_response->append_error_packet_line( "error $ref_name delete failed\n" );
 				$git_response->append_error_packet_line( '0000' );
@@ -492,7 +500,11 @@ class GitEndpoint {
 		$git_response->append_sideband_packet_line( '0000' );
 		$git_response->append_packet_line( '0000' );
 
-		return true;
+		return array(
+			'ref'    => $ref_name,
+			'before' => $old_oid,
+			'after'  => $new_oid,
+		);
 	}
 
 	private function validate_ref_update( $ref_name, $old_oid, $new_oid ) {

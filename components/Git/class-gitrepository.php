@@ -309,7 +309,7 @@ class GitRepository {
 	}
 
 	public function checkout( $branch_name_or_commit_hash ) {
-		if ( ! $this->has_object( $branch_name_or_commit_hash ) ) {
+		if ( ! $this->has_object( $branch_name_or_commit_hash ) && 0 !== strncmp( trim( $branch_name_or_commit_hash ), 'ref: ', strlen( 'ref: ' ) ) ) {
 			// Symref.
 			$branch_name_or_commit_hash = 'ref: ' . $branch_name_or_commit_hash;
 		}
