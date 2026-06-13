@@ -13,6 +13,9 @@ ENV APACHE_RUN_USER=appuser
 ENV APACHE_RUN_GROUP=appuser
 RUN sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf \
 	&& sed -ri -e 's!/var/www/!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/apache2.conf /etc/apache2/conf-available/*.conf \
+	&& sed -ri -e '/<VirtualHost \*:80>/a\\tAllowEncodedSlashes NoDecode' /etc/apache2/sites-available/000-default.conf \
+	&& printf '%s\n' 'AllowEncodedSlashes NoDecode' > /etc/apache2/conf-available/php-git-server-encoded-slashes.conf \
+	&& a2enconf php-git-server-encoded-slashes \
 	&& a2enmod rewrite headers
 
 WORKDIR /workspace/apps/php-git-server

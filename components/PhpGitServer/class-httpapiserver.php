@@ -48,7 +48,7 @@ class HttpApiServer {
 
 	private function handle_api_request( IncomingRequest $request, ResponseWriteStream $response ) {
 		$method = strtoupper( $request->method );
-		$path   = trim( $request->get_parsed_url()->pathname, '/' );
+		$path   = trim( $this->raw_request_path( $request ), '/' );
 		$query  = $this->parse_query_string( $request->get_parsed_url()->search ?? '' );
 		$body   = $this->json_body( $request );
 		$parts  = explode( '/', $path );
@@ -889,6 +889,11 @@ class HttpApiServer {
 		$host   = $request->get_header( 'x-forwarded-host' ) ?? $request->get_header( 'host' ) ?? $parts['host'] ?? 'localhost';
 
 		return rtrim( $scheme . '://' . $host, '/' );
+	}
+
+	private function raw_request_path( IncomingRequest $request ) {
+		$parts = parse_url( $request->url );
+		return $parts['path'] ?? $request->get_parsed_url()->pathname;
 	}
 
 	private function repo_creation_response( IncomingRequest $request, $repo ) {

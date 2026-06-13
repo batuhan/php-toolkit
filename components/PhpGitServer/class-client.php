@@ -107,7 +107,7 @@ class Client {
 			$suffix = '+import.git';
 		}
 
-		return $scheme . '://t:' . rawurlencode( $token ) . '@' . $host . $port . $path . '/' . $this->repo_path_id( $repo_id ) . $suffix;
+		return $scheme . '://t:' . rawurlencode( $token ) . '@' . $host . $port . $path . '/' . $this->git_repo_path_id( $repo_id ) . $suffix;
 	}
 
 	public static function parse_signature_header( $header ) {
@@ -323,6 +323,10 @@ class Client {
 	}
 
 	private function repo_path_id( $repo_id ) {
+		return rawurlencode( $repo_id );
+	}
+
+	private function git_repo_path_id( $repo_id ) {
 		return str_replace( '%2F', '/', rawurlencode( $repo_id ) );
 	}
 

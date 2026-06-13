@@ -15,6 +15,7 @@ tag_fork_repo_id="e2e/tag-fork-$(date +%s)-$$"
 retry_repo_id="e2e/retry-$(date +%s)-$$"
 upstream_repo_id="e2e/upstream-$(date +%s)-$$"
 mirror_repo_id="e2e/mirror-$(date +%s)-$$"
+encoded_repo_id="e2e/files/$(date +%s)-$$"
 jwt_create_repo_id="e2e/jwt-create-$(date +%s)-$$"
 forwarded_repo_id="e2e/forwarded-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
@@ -645,6 +646,29 @@ inherit_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
 [[ "$(json_has_field defaultBranch < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(status_code "$base_url/api/repos/$inherit_fork_repo_id/files?path=docs/inherited.txt" -H "Authorization: Bearer $inherit_fork_jwt")" == "200" ]]
 grep -q 'hello inherited develop' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$encoded_repo_id\",\"defaultBranch\":\"main\"}")" == "200" ]]
+encoded_repo_path="${encoded_repo_id//\//%2F}"
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$encoded_repo_id\",\"scopes\":[\"repo:write\",\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+encoded_jwt="$(json_value token < "$tmp_root/response.txt")"
+encoded_auth_header="Authorization: Bearer $encoded_jwt"
+[[ "$(status_code "$base_url/api/repos/$encoded_repo_path" -H "$encoded_auth_header")" == "200" ]]
+[[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$encoded_repo_id" ]]
+[[ "$(status_code "$base_url/api/repos/$encoded_repo_path/commits" \
+	-X POST \
+	-H "$encoded_auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"commitMessage":"encoded repo path","files":[{"path":"docs/encoded.txt","content":"hello encoded repo"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+[[ "$(status_code "$base_url/api/repos/$encoded_repo_path/files?path=docs/encoded.txt" -H "$encoded_auth_header")" == "200" ]]
+grep -q 'hello encoded repo' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
 	-X POST \
@@ -1321,6 +1345,7 @@ dc exec -T \
 	-e PHP_GIT_SERVER_SDK_BASE="$sdk_base_url" \
 	-e PHP_GIT_SERVER_SDK_REPO="$api_repo_id" \
 	-e PHP_GIT_SERVER_SDK_FORK="$fork_repo_id" \
+	-e PHP_GIT_SERVER_SDK_ENCODED_REPO="$encoded_repo_id" \
 	-e PHP_GIT_SERVER_SDK_BASE_COMMIT="$commit_sha" \
 	-e PHP_GIT_SERVER_SDK_BLAME_COMMIT="$blame_update_sha" \
 	-e PHP_GIT_SERVER_SDK_PATH_COMMIT="$multi_path_diff_sha" \
@@ -1392,6 +1417,19 @@ $assert( null !== $repo, 'SDK find_one did not return repository' );
 $assert( str_contains( $repo->get_import_remote_url(), '+import.git' ), 'SDK import URL missing namespace suffix' );
 $assert( str_contains( $repo->get_ephemeral_remote_url(), '+ephemeral.git' ), 'SDK ephemeral URL missing namespace suffix' );
 $assert( str_contains( $repo->get_remote_url( array( 'refPolicies' => array( array( 'pattern' => 'main', 'ops' => array( 'no-push' ) ) ) ) ), '.git' ), 'SDK remote URL was not generated' );
+
+$encoded_repo = $client->find_one( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_ENCODED_REPO' ) ) );
+$assert( null !== $encoded_repo, 'SDK find_one did not URL-encode slashful repository IDs' );
+$encoded_commit = $encoded_repo->create_commit_from_files(
+	array(
+		'commitMessage' => 'sdk encoded repo commit',
+		'author'        => array( 'name' => 'Codex', 'email' => 'codex@example.test' ),
+		'files'         => array( array( 'path' => 'docs/sdk-encoded.txt', 'content' => 'hello encoded sdk repo' ) ),
+	)
+);
+$assert( preg_match( '/^[0-9a-f]{40}$/', $encoded_commit['commitSha'] ?? '' ) === 1, 'SDK encoded repo commit did not return a SHA' );
+$assert( ( $encoded_repo->get_file( 'docs/sdk-encoded.txt' )['content'] ?? '' ) === 'hello encoded sdk repo', 'SDK encoded repo file read failed' );
+$assert( str_contains( $encoded_repo->get_remote_url(), getenv( 'PHP_GIT_SERVER_SDK_ENCODED_REPO' ) . '.git' ), 'SDK Git remote URL should preserve slashful repository paths' );
 
 $file = $repo->get_file( 'docs/hello.txt' );
 $assert( ( $file['content'] ?? '' ) === 'hello api', 'SDK JSON file read failed' );
