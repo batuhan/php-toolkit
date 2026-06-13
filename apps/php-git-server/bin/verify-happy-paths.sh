@@ -286,10 +286,7 @@ verify_api_response_body_contracts() {
 				$schemas[$key] = $schema;
 			}
 		}
-		$excluded = array_fill_keys(array(
-			"GET\t/api/repos/{repo_name}/blame\t200",
-			"GET\t/api/repos/{repo_name}/tags\t200",
-		), true);
+		$excluded = array();
 
 		$failures = array();
 		$lineNumber = 0;
@@ -364,6 +361,9 @@ verify_api_response_body_contracts() {
 				foreach (($schema["required"] ?? array()) as $required) {
 					if (!array_key_exists($required, $value)) {
 						$errors[] = $path . "." . $required . " is required";
+					}
+					if (!array_key_exists($required, $properties)) {
+						$properties[$required] = array();
 					}
 				}
 				foreach ($value as $key => $child) {
@@ -1672,8 +1672,10 @@ grep -q 'hello diff' "$tmp_root/response.txt"
 [[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$diff_commit_sha" ]]
 [[ "$(json_value lines.0.commit_sha < "$tmp_root/response.txt")" == "$blame_base_sha" ]]
 [[ "$(json_value lines.0.author_name < "$tmp_root/response.txt")" == "Alpha Author" ]]
+[[ "$(json_value lines.0.summary < "$tmp_root/response.txt")" == "blame base" ]]
 [[ "$(json_value lines.1.commit_sha < "$tmp_root/response.txt")" == "$blame_update_sha" ]]
 [[ "$(json_value lines.1.author_name < "$tmp_root/response.txt")" == "Beta Author" ]]
+[[ "$(json_value lines.1.summary < "$tmp_root/response.txt")" == "blame update" ]]
 [[ "$(json_value lines.2.line_number < "$tmp_root/response.txt")" == "3" ]]
 [[ "$(json_has_field commitSha < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_path_has_field lines.0 commitSha < "$tmp_root/response.txt")" == "false" ]]
