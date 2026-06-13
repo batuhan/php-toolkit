@@ -26,7 +26,7 @@ Git will prompt for a password. Paste the key created in the admin. If the repo 
 For a deployed HTTPS server, the same shape is:
 
 ```bash
-git remote add origin https://auth@site.com/arbiatary/repo-name
+git remote add origin https://auth@site.com/arbitrary/repo-name
 ```
 
 For non-interactive local testing, the same key can be embedded as the password:
@@ -68,3 +68,9 @@ apps/php-git-server/bin/verify-happy-paths.sh
 ```
 
 It starts the compose stack, creates a temporary `e2e/*` key, verifies auth error responses, pushes to an extensionless `http://auth@.../{repo}` remote, clones the repository back, and covers API happy paths for repositories, JWT exchange, commits, files, grep, branches, tags, notes, credentials, and LFS upload/download.
+
+Verify the current tree and branch-only commits do not reintroduce legacy product naming:
+
+```bash
+apps/php-git-server/bin/verify-naming-history.sh
+```
