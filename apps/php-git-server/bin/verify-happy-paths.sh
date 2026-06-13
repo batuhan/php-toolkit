@@ -161,6 +161,22 @@ auth_header="Authorization: Bearer $jwt"
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"commitMessage":"blame base","files":[{"path":"docs/blame.txt","content":"line one\nline two"}],"author":{"name":"Alpha Author","email":"alpha@example.test"}}')" == "201" ]]
+blame_base_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$blame_base_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"commitMessage":"blame update","files":[{"path":"docs/blame.txt","content":"line one\nline two changed\nline three"}],"author":{"name":"Beta Author","email":"beta@example.test"}}')" == "201" ]]
+blame_update_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$blame_update_sha" =~ ^[0-9a-f]{40}$ ]]
+
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
@@ -309,8 +325,17 @@ grep -q '"status":"synced"' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$fork_repo_id/files?path=docs/diffed.txt" -H "$fork_auth_header")" == "200" ]]
 grep -q 'hello diff' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/blame?path=docs/diffed.txt" -H "$auth_header")" == "200" ]]
-grep -q 'hello diff' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/blame?path=docs/blame.txt" -H "$auth_header")" == "200" ]]
+[[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$diff_commit_sha" ]]
+[[ "$(json_value lines.0.commit_sha < "$tmp_root/response.txt")" == "$blame_base_sha" ]]
+[[ "$(json_value lines.0.author_name < "$tmp_root/response.txt")" == "Alpha Author" ]]
+[[ "$(json_value lines.1.commit_sha < "$tmp_root/response.txt")" == "$blame_update_sha" ]]
+[[ "$(json_value lines.1.author_name < "$tmp_root/response.txt")" == "Beta Author" ]]
+[[ "$(json_value lines.2.line_number < "$tmp_root/response.txt")" == "3" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/blame?path=docs/blame.txt&range=2,%2B2" -H "$auth_header")" == "200" ]]
+[[ "$(json_value lines.0.line_number < "$tmp_root/response.txt")" == "2" ]]
+[[ "$(json_value lines.1.line_number < "$tmp_root/response.txt")" == "3" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/archive" \
 	-X POST \

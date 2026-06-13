@@ -446,26 +446,52 @@ class RepositoryStore {
 	}
 
 	public function blame( $id, $path, $options = array() ) {
-		$file   = $this->get_file( $id, $path, $options );
-		$commit = $this->get_commit( $id, $options['ref'] ?? $this->read_metadata( $id )['default_branch'], $options );
-		$lines  = preg_split( "/\r\n|\n|\r/", $file['content'] );
-		if ( array( '' ) === $lines ) {
-			$lines = array();
+		if ( false !== strpos( $path, "\0" ) ) {
+			throw new ApiError( 'path may not contain NUL bytes', 400 );
 		}
-		$blame = array();
-		foreach ( $lines as $index => $line ) {
-			$blame[] = array(
-				'line'       => $index + 1,
-				'content'    => $line,
-				'commit'     => $commit,
-				'commit_sha' => $commit['sha'],
-				'path'       => $path,
-			);
+		$repo       = $this->get_repo( $id );
+		$ref        = $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
+		$commit_sha = $this->resolve_ref( $repo, $ref, $options );
+		$history    = $this->first_parent_history( $repo, $commit_sha );
+		$lines      = array();
+		$blame      = array();
+
+		foreach ( $history as $sha ) {
+			$current_lines = $this->file_lines_at_commit( $repo, $path, $sha );
+			if ( null === $current_lines ) {
+				$lines = array();
+				$blame = array();
+				continue;
+			}
+			if ( empty( $lines ) ) {
+				$blame = array();
+				foreach ( $current_lines as $index => $line ) {
+					unset( $line );
+					$blame[] = $this->blame_entry_for_commit( $repo, $sha, $index + 1, $path );
+				}
+			} else {
+				$blame = $this->map_blame_to_new_lines( $repo, $path, $lines, $blame, $current_lines, $sha );
+			}
+			$lines = $current_lines;
+		}
+
+		$wanted = $this->resolve_blame_ranges( $lines, $options );
+		$output = array();
+		foreach ( $blame as $index => $entry ) {
+			if ( ! isset( $wanted[ $index + 1 ] ) ) {
+				continue;
+			}
+			$entry['line_number'] = $index + 1;
+			$entry['lineNumber']  = $index + 1;
+			$output[] = $entry;
 		}
 
 		return array(
-			'path'  => $path,
-			'lines' => $blame,
+			'ref'        => $ref,
+			'path'       => $path,
+			'commitSha'  => $commit_sha,
+			'commit_sha' => $commit_sha,
+			'lines'      => $output,
 		);
 	}
 
@@ -496,6 +522,213 @@ class RepositoryStore {
 			'diff'  => $this->serialize_diff_tree( $diff ),
 			'files' => $this->flatten_diff_tree( $diff ),
 		);
+	}
+
+	private function first_parent_history( GitRepository $repo, $commit_sha ) {
+		$history = array();
+		while ( ! Commit::is_null_hash( $commit_sha ) && $repo->has_object( $commit_sha ) ) {
+			$history[] = $commit_sha;
+			$commit    = $repo->read_object( $commit_sha )->as_commit();
+			$commit_sha = $commit->parents[0] ?? Commit::NULL_HASH;
+		}
+
+		return array_reverse( $history );
+	}
+
+	private function file_lines_at_commit( GitRepository $repo, $path, $commit_sha ) {
+		try {
+			$oid    = $repo->find_hash_by_path( $path, $commit_sha );
+			$object = $repo->read_object( $oid );
+			if ( 'tree' === $object->get_object_type_name() ) {
+				return null;
+			}
+			$lines = preg_split( "/\r\n|\n|\r/", $object->consume_all() );
+			if ( array( '' ) === $lines ) {
+				return array();
+			}
+
+			return $lines;
+		} catch ( GitException $e ) {
+			return null;
+		}
+	}
+
+	private function map_blame_to_new_lines( GitRepository $repo, $path, $old_lines, $old_blame, $new_lines, $commit_sha ) {
+		$lcs = $this->line_lcs_matrix( $old_lines, $new_lines );
+		$old_index = 0;
+		$new_index = 0;
+		$next_blame = array();
+		while ( $old_index < count( $old_lines ) || $new_index < count( $new_lines ) ) {
+			if (
+				$old_index < count( $old_lines ) &&
+				$new_index < count( $new_lines ) &&
+				$old_lines[ $old_index ] === $new_lines[ $new_index ]
+			) {
+				$next_blame[] = $old_blame[ $old_index ];
+				++$old_index;
+				++$new_index;
+				continue;
+			}
+			if (
+				$new_index < count( $new_lines ) &&
+				(
+					$old_index >= count( $old_lines ) ||
+					$lcs[ $old_index ][ $new_index + 1 ] >= $lcs[ $old_index + 1 ][ $new_index ]
+				)
+			) {
+				$next_blame[] = $this->blame_entry_for_commit( $repo, $commit_sha, $new_index + 1, $path );
+				++$new_index;
+				continue;
+			}
+			++$old_index;
+		}
+
+		return $next_blame;
+	}
+
+	private function line_lcs_matrix( $old_lines, $new_lines ) {
+		$old_count = count( $old_lines );
+		$new_count = count( $new_lines );
+		$matrix    = array_fill( 0, $old_count + 1, array_fill( 0, $new_count + 1, 0 ) );
+		for ( $i = $old_count - 1; $i >= 0; --$i ) {
+			for ( $j = $new_count - 1; $j >= 0; --$j ) {
+				if ( $old_lines[ $i ] === $new_lines[ $j ] ) {
+					$matrix[ $i ][ $j ] = $matrix[ $i + 1 ][ $j + 1 ] + 1;
+				} else {
+					$matrix[ $i ][ $j ] = max( $matrix[ $i + 1 ][ $j ], $matrix[ $i ][ $j + 1 ] );
+				}
+			}
+		}
+
+		return $matrix;
+	}
+
+	private function blame_entry_for_commit( GitRepository $repo, $commit_sha, $line_number, $path ) {
+		$commit    = $repo->read_object( $commit_sha )->as_commit();
+		$author    = $this->parse_signature_identity( $commit->author );
+		$committer = $this->parse_signature_identity( $commit->committer );
+		$author_time = $this->format_git_time( $commit->author_date );
+		$committer_time = $this->format_git_time( $commit->committer_date );
+		$summary = strtok( $commit->message, "\r\n" );
+		if ( false === $summary ) {
+			$summary = '';
+		}
+		$previous = $commit->parents[0] ?? null;
+
+		return array(
+			'commit_sha'           => $commit_sha,
+			'commitSha'            => $commit_sha,
+			'original_line_number' => $line_number,
+			'originalLineNumber'   => $line_number,
+			'original_path'        => $path,
+			'originalPath'         => $path,
+			'author_name'          => $author['name'],
+			'authorName'           => $author['name'],
+			'author_email'         => $author['email'],
+			'authorEmail'          => $author['email'],
+			'author_time'          => $author_time,
+			'authorTime'           => $author_time,
+			'rawAuthorTime'        => $author_time,
+			'committer_name'       => $committer['name'],
+			'committerName'        => $committer['name'],
+			'committer_email'      => $committer['email'],
+			'committerEmail'       => $committer['email'],
+			'committer_time'       => $committer_time,
+			'committerTime'        => $committer_time,
+			'rawCommitterTime'     => $committer_time,
+			'summary'              => $summary,
+			'previous_commit_sha'  => $previous,
+			'previousCommitSha'    => $previous,
+		);
+	}
+
+	private function resolve_blame_ranges( $lines, $options ) {
+		$count = count( $lines );
+		$ranges = $options['range'] ?? $options['ranges'] ?? array();
+		if ( is_string( $ranges ) ) {
+			$ranges = array( $ranges );
+		}
+		if ( empty( $ranges ) ) {
+			return $this->line_number_set( 1, $count );
+		}
+		if ( count( $ranges ) > 16 ) {
+			throw new ApiError( 'at most 16 blame ranges are supported', 400 );
+		}
+		$wanted = array();
+		foreach ( $ranges as $range ) {
+			$range = (string) $range;
+			if ( strlen( $range ) > 256 ) {
+				throw new ApiError( 'blame range is too long', 400 );
+			}
+			list( $start, $end ) = $this->resolve_blame_range( $lines, $range );
+			foreach ( $this->line_number_set( $start, $end ) as $line => $enabled ) {
+				$wanted[ $line ] = $enabled;
+			}
+		}
+
+		return $wanted;
+	}
+
+	private function resolve_blame_range( $lines, $range ) {
+		$count = count( $lines );
+		if ( preg_match( '/^(\d+)$/', $range, $matches ) ) {
+			return $this->validate_blame_range( (int) $matches[1], (int) $matches[1], $count );
+		}
+		if ( preg_match( '/^(\d*),(\d*)$/', $range, $matches ) ) {
+			$start = '' === $matches[1] ? 1 : (int) $matches[1];
+			$end   = '' === $matches[2] ? $count : (int) $matches[2];
+			return $this->validate_blame_range( $start, $end, $count );
+		}
+		if ( preg_match( '/^(\d+),([+-]\d+)$/', $range, $matches ) ) {
+			$start = (int) $matches[1];
+			$delta = (int) $matches[2];
+			$end   = 0 <= $delta ? $start + $delta - 1 : $start + $delta + 1;
+			return $this->validate_blame_range( min( $start, $end ), max( $start, $end ), $count );
+		}
+		if ( preg_match( '#^/(.*?)/(?:,/(.*)/|,([+-]\d+))?$#', $range, $matches ) ) {
+			$start = $this->find_blame_regex_line( $lines, $matches[1], 1 );
+			if ( isset( $matches[2] ) && '' !== $matches[2] ) {
+				$end = $this->find_blame_regex_line( $lines, $matches[2], $start );
+			} elseif ( isset( $matches[3] ) && '' !== $matches[3] ) {
+				$end = $start + (int) $matches[3] - ( 0 < (int) $matches[3] ? 1 : -1 );
+			} else {
+				$end = $start;
+			}
+			return $this->validate_blame_range( min( $start, $end ), max( $start, $end ), $count );
+		}
+
+		throw new ApiError( 'unsupported blame range: ' . $range, 400 );
+	}
+
+	private function validate_blame_range( $start, $end, $count ) {
+		if ( $start < 1 || $end < 1 || $start > $count || $end > $count || $start > $end ) {
+			throw new ApiError( 'blame range is outside the file', 400 );
+		}
+
+		return array( $start, $end );
+	}
+
+	private function find_blame_regex_line( $lines, $pattern, $start_line ) {
+		if ( strlen( $pattern ) > 200 ) {
+			throw new ApiError( 'blame range regex is too long', 400 );
+		}
+		$regex = '/' . str_replace( '/', '\\/', $pattern ) . '/';
+		for ( $index = $start_line - 1; $index < count( $lines ); ++$index ) {
+			if ( @preg_match( $regex, $lines[ $index ] ) ) {
+				return $index + 1;
+			}
+		}
+
+		throw new ApiError( 'blame range regex did not match', 400 );
+	}
+
+	private function line_number_set( $start, $end ) {
+		$set = array();
+		for ( $line = $start; $line <= $end; ++$line ) {
+			$set[ $line ] = true;
+		}
+
+		return $set;
 	}
 
 	public function restore_commit( $id, $sha, $branch = null, $options = array() ) {
@@ -1155,6 +1388,32 @@ class RepositoryStore {
 		$email = $signature['email'] ?? 'php-git-server@example.local';
 
 		return $name . ' <' . $email . '>';
+	}
+
+	private function parse_signature_identity( $signature ) {
+		if ( preg_match( '/^(.*)\s+<([^>]+)>$/', (string) $signature, $matches ) ) {
+			return array(
+				'name'  => trim( $matches[1] ),
+				'email' => trim( $matches[2] ),
+			);
+		}
+
+		return array(
+			'name'  => trim( (string) $signature ),
+			'email' => '',
+		);
+	}
+
+	private function format_git_time( $time ) {
+		if ( preg_match( '/^(\d+)\s+([+-]\d{2})(\d{2})$/', (string) $time, $matches ) ) {
+			$datetime = new \DateTimeImmutable( '@' . $matches[1] );
+			return $datetime->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d\TH:i:s\Z' );
+		}
+		try {
+			return ( new \DateTimeImmutable( (string) $time ) )->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d\TH:i:s\Z' );
+		} catch ( \Exception $e ) {
+			return gmdate( 'Y-m-d\TH:i:s\Z' );
+		}
 	}
 
 	private function entry_type( TreeEntry $entry ) {
