@@ -152,7 +152,9 @@ class GitRemote {
 		}
 
 		// @TODO: Respect a subpath.
-		$common_ancestor = $this->resolve_first_common_ancestor( $remote_commit, $push_commit );
+		$common_ancestor = Commit::is_null_hash( $remote_commit )
+			? Commit::NULL_HASH
+			: $this->resolve_first_common_ancestor( $remote_commit, $push_commit );
 		$delta           = $this->repository->find_objects_added_since( $push_commit, $common_ancestor );
 		if ( ! count( $delta ) ) {
 			// Don't push empty commits.

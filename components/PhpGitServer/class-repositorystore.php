@@ -72,13 +72,14 @@ class RepositoryStore {
 			'id'            => $metadata['id'],
 			'defaultBranch' => $metadata['default_branch'],
 			'default_branch' => $metadata['default_branch'],
-			'baseRepo'      => $metadata['base_repo'] ?? null,
+			'baseRepo'      => $this->public_base_repo( $metadata['base_repo'] ?? null ),
 			'webhooks'      => $this->public_webhooks( $metadata['webhooks'] ?? array() ),
 			'webhookDeliveries' => $metadata['webhook_deliveries'] ?? array(),
 			'webhookRetries' => $this->public_webhook_retries( $metadata['webhook_retries'] ?? array() ),
 			'importArchival' => $metadata['import_archival'] ?? null,
-			'createdAt'     => $metadata['created_at'] ?? null,
-			'updatedAt'     => $metadata['updated_at'] ?? null,
+			'upstreamPush'   => $metadata['upstream_push'] ?? null,
+			'createdAt'      => $metadata['created_at'] ?? null,
+			'updatedAt'      => $metadata['updated_at'] ?? null,
 		);
 	}
 
@@ -253,6 +254,10 @@ class RepositoryStore {
 		);
 		$repo->checkout( $previous_head );
 		$this->dispatch_push_webhooks( $id, $target_ref, $parent, $commit_sha );
+		$upstream_push = null;
+		if ( ! $target_ephemeral ) {
+			$upstream_push = $this->push_upstream( $id, $target_ref, array( 'throw_on_failure' => true ) );
+		}
 
 		return array(
 			'commitSha'     => $commit_sha,
@@ -260,6 +265,7 @@ class RepositoryStore {
 			'targetBranch'  => $target_branch,
 			'target_branch' => $target_branch,
 			'target_is_ephemeral' => $target_ephemeral,
+			'upstreamPush'  => $upstream_push,
 		);
 	}
 
@@ -1003,6 +1009,69 @@ class RepositoryStore {
 		}
 	}
 
+	public function push_upstream( $id, $ref = null, $options = array() ) {
+		$metadata  = $this->read_metadata( $id );
+		$base_repo = $metadata['base_repo'] ?? null;
+		if ( ! is_array( $base_repo ) || $this->is_internal_fork( $base_repo ) || ! $this->should_push_upstream( $base_repo ) ) {
+			return null;
+		}
+
+		$target_ref = null === $ref ? 'refs/heads/' . $metadata['default_branch'] : $ref;
+		if ( 0 !== strpos( $target_ref, 'refs/heads/' ) ) {
+			return null;
+		}
+		$branch     = substr( $target_ref, strlen( 'refs/heads/' ) );
+		if ( '' === $branch ) {
+			return null;
+		}
+
+		$started_at = gmdate( 'c' );
+		try {
+			$url = $this->upstream_url( $base_repo, $metadata );
+			if ( ! $url ) {
+				throw new ApiError( 'upstream url could not be derived', 422 );
+			}
+			$repo = $this->get_repo( $id );
+			$repo->add_remote( 'upstream', $url );
+			$remote      = $repo->get_remote_client( 'upstream' );
+			$remote_refs = $remote->ls_refs( 'refs/heads/' . $branch );
+			$sha         = $repo->get_branch_tip( $target_ref );
+			if ( Commit::is_null_hash( $sha ) ) {
+				return null;
+			}
+			$remote->push( $branch );
+			$remote_sha = $remote_refs[ 'refs/heads/' . $branch ] ?? null;
+			$status     = $sha === $remote_sha ? 'up_to_date' : 'pushed';
+			$result = array(
+				'status'     => $status,
+				'ref'        => $target_ref,
+				'branch'     => $branch,
+				'sha'        => $sha,
+				'startedAt'  => $started_at,
+				'finishedAt' => gmdate( 'c' ),
+			);
+			$this->record_upstream_push( $id, $result );
+
+			return $result;
+		} catch ( \Exception $e ) {
+			$result = array(
+				'status'     => 'failed',
+				'ref'        => $target_ref,
+				'branch'     => $branch,
+				'error'      => $this->sync_error_message( $e ),
+				'startedAt'  => $started_at,
+				'finishedAt' => gmdate( 'c' ),
+			);
+			$this->record_upstream_push( $id, $result );
+			if ( $this->bool_option( $options, 'throw_on_failure' ) ) {
+				$status_code = $e instanceof ApiError ? $e->status_code : 502;
+				throw new ApiError( 'upstream push failed: ' . $result['error'], $status_code );
+			}
+
+			return $result;
+		}
+	}
+
 	public function lfs_path( $id, $oid ) {
 		return $this->root . '/lfs/' . $this->safe_id( $id ) . '/' . substr( $oid, 0, 2 ) . '/' . substr( $oid, 2 );
 	}
@@ -1147,6 +1216,13 @@ class RepositoryStore {
 		return $metadata['sync_run_count'];
 	}
 
+	private function record_upstream_push( $id, $result ) {
+		$metadata = $this->read_metadata( $id );
+		$metadata['upstream_push'] = $result;
+		$metadata['updated_at'] = gmdate( 'c' );
+		$this->write_metadata( $id, $metadata );
+	}
+
 	private function sync_error_message( $e ) {
 		if ( $e instanceof ApiError ) {
 			return $e->getMessage();
@@ -1183,6 +1259,34 @@ class RepositoryStore {
 		}
 
 		return $public;
+	}
+
+	private function public_base_repo( $base_repo ) {
+		if ( ! is_array( $base_repo ) ) {
+			return $base_repo;
+		}
+		$public = $base_repo;
+		foreach ( array( 'url', 'remote_url', 'remoteUrl', 'upstream_url', 'upstreamUrl' ) as $key ) {
+			if ( isset( $public[ $key ] ) && is_string( $public[ $key ] ) ) {
+				$public[ $key ] = $this->redact_url_credentials( $public[ $key ] );
+			}
+		}
+		unset( $public['credentials'], $public['token'], $public['password'], $public['secret'] );
+
+		return $public;
+	}
+
+	private function redact_url_credentials( $url ) {
+		$parts = parse_url( $url );
+		if ( ! is_array( $parts ) || ! isset( $parts['scheme'], $parts['host'] ) || ( ! isset( $parts['user'] ) && ! isset( $parts['pass'] ) ) ) {
+			return $url;
+		}
+		$port     = isset( $parts['port'] ) ? ':' . $parts['port'] : '';
+		$path     = $parts['path'] ?? '';
+		$query    = isset( $parts['query'] ) ? '?' . $parts['query'] : '';
+		$fragment = isset( $parts['fragment'] ) ? '#' . $parts['fragment'] : '';
+
+		return $parts['scheme'] . '://' . $parts['host'] . $port . $path . $query . $fragment;
 	}
 
 	private function public_webhook_retries( $retries ) {
@@ -1644,6 +1748,19 @@ class RepositoryStore {
 		}
 
 		return (bool) $value;
+	}
+
+	private function should_push_upstream( $base_repo ) {
+		foreach ( array( 'push', 'push_on_write', 'pushOnWrite', 'forward_push', 'forwardPush', 'write_through', 'writeThrough' ) as $key ) {
+			if ( $this->bool_option( $base_repo, $key ) ) {
+				return true;
+			}
+		}
+		$mode = strtolower(
+			(string) ( $base_repo['mode'] ?? $base_repo['sync_mode'] ?? $base_repo['syncMode'] ?? '' )
+		);
+
+		return in_array( $mode, array( 'push', 'push-on-write', 'read-write', 'read_write', 'mirror-write', 'mirror_write' ), true );
 	}
 
 	private function branch_ref( $branch, $ephemeral = false ) {

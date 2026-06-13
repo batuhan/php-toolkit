@@ -13,6 +13,8 @@ inherit_repo_id="e2e/inherit-source-$(date +%s)-$$"
 inherit_fork_repo_id="e2e/inherit-fork-$(date +%s)-$$"
 tag_fork_repo_id="e2e/tag-fork-$(date +%s)-$$"
 retry_repo_id="e2e/retry-$(date +%s)-$$"
+upstream_repo_id="e2e/upstream-$(date +%s)-$$"
+mirror_repo_id="e2e/mirror-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
 cleanup() {
 	rm -rf "$tmp_root"
@@ -259,6 +261,66 @@ commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 tag_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
 [[ "$(status_code "$base_url/api/repos/$tag_fork_repo_id/files?path=docs/hello.txt" -H "Authorization: Bearer $tag_fork_jwt")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$upstream_repo_id\",\"defaultBranch\":\"main\"}")" == "201" ]]
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$upstream_repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+upstream_jwt="$(json_value token < "$tmp_root/response.txt")"
+upstream_internal_url="http://auth:$key@127.0.0.1/$upstream_repo_id"
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$mirror_repo_id\",\"defaultBranch\":\"main\",\"base_repo\":{\"url\":\"$upstream_internal_url\",\"default_branch\":\"main\",\"pushOnWrite\":true}}")" == "201" ]]
+if grep -q "$key" "$tmp_root/response.txt"; then
+	echo "repo metadata exposed upstream credentials" >&2
+	exit 1
+fi
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$mirror_repo_id\",\"scopes\":[\"repo:write\",\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+mirror_jwt="$(json_value token < "$tmp_root/response.txt")"
+mirror_auth_header="Authorization: Bearer $mirror_jwt"
+[[ "$(status_code "$base_url/api/repos/$mirror_repo_id/commits" \
+	-X POST \
+	-H "$mirror_auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"main","commitMessage":"mirror write-through","files":[{"path":"docs/mirrored.txt","content":"hello upstream mirror"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+[[ "$(json_value upstreamPush.status < "$tmp_root/response.txt")" == "pushed" ]]
+[[ "$(status_code "$base_url/api/repos/$upstream_repo_id/files?path=docs/mirrored.txt" -H "Authorization: Bearer $upstream_jwt")" == "200" ]]
+grep -q 'hello upstream mirror' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$mirror_repo_id" -H "$mirror_auth_header")" == "200" ]]
+[[ "$(json_value upstreamPush.status < "$tmp_root/response.txt")" == "pushed" ]]
+mirror_client="$tmp_root/mirror-client"
+GIT_TERMINAL_PROMPT=0 git clone "${base_url/http:\/\//http:\/\/t:$mirror_jwt@}/$mirror_repo_id.git" "$mirror_client" >/dev/null
+cd "$mirror_client"
+git config user.email codex@example.test
+git config user.name Codex
+printf 'hello upstream from git\n' > docs/git-mirrored.txt
+git add docs/git-mirrored.txt
+git commit -m 'mirror git write-through' >/dev/null
+GIT_TERMINAL_PROMPT=0 git push origin HEAD:main >/dev/null
+cd "$tmp_root"
+git_forwarded="0"
+for _ in $(seq 1 10); do
+	if [[ "$(status_code "$base_url/api/repos/$upstream_repo_id/files?path=docs/git-mirrored.txt" -H "Authorization: Bearer $upstream_jwt")" == "200" ]] && grep -q 'hello upstream from git' "$tmp_root/response.txt"; then
+		git_forwarded="1"
+		break
+	fi
+	sleep 1
+done
+[[ "$git_forwarded" == "1" ]]
+[[ "$(status_code "$base_url/api/repos/$mirror_repo_id" -H "$mirror_auth_header")" == "200" ]]
+[[ "$(json_value upstreamPush.status < "$tmp_root/response.txt")" == "pushed" ]]
 
 [[ "$(status_code "$base_url/api/repos" \
 	-X POST \
@@ -752,7 +814,7 @@ mkdir -p assets
 printf 'hello from git lfs client\n' > assets/client.bin
 git add .gitattributes assets/client.bin
 git commit -m 'add lfs client object' >/dev/null
-GIT_TERMINAL_PROMPT=0 git push origin main >/dev/null
+GIT_TERMINAL_PROMPT=0 git push origin HEAD:main >/dev/null
 
 cd "$tmp_root"
 GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git clone "$lfs_remote" "$lfs_client_clone" >/dev/null
