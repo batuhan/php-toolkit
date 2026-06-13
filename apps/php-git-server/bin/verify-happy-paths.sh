@@ -1792,6 +1792,12 @@ lfs_oid="$(printf '%s' "$lfs_body" | sha256sum | awk '{print $1}')"
 lfs_missing_oid="$(printf 'missing lfs object' | sha256sum | awk '{print $1}')"
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
 	-D "$git_headers" \
+	-u "auth:$key")" == "501" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
 	-u "auth:$key" \
 	-X POST \
 	-H 'Content-Type: application/vnd.git-lfs+json' \
@@ -1855,6 +1861,13 @@ printf '%s' "$lfs_body" > "$tmp_root/lfs-object.txt"
 	-X PUT \
 	-H 'Content-Type: application/octet-stream' \
 	--data-binary "@$tmp_root/lfs-object.txt")" == "200" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/$lfs_oid" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X DELETE)" == "501" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
 
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
 	-D "$git_headers" \

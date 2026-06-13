@@ -602,6 +602,9 @@ class HttpApiServer {
 		$method  = strtoupper( $request->method );
 		$path    = $request->get_parsed_url()->pathname;
 		if ( false !== strpos( $path, '/objects/batch' ) ) {
+			if ( 'POST' !== $method ) {
+				throw new ApiError( 'lfs method not implemented', 501 );
+			}
 			$body = $this->json_body( $request );
 			$this->authenticate( $request, $repo_id, ( $body['operation'] ?? 'download' ) === 'upload' ? 'git:write' : 'git:read' );
 			$base = preg_replace( '#/objects/batch$#', '', $this->request_base_url( $request ) . $path );
@@ -626,6 +629,8 @@ class HttpApiServer {
 				$response->close_writing();
 				return;
 			}
+			$this->authenticate( $request, $repo_id, in_array( $method, array( 'GET', 'HEAD' ), true ) ? 'git:read' : 'git:write' );
+			throw new ApiError( 'lfs method not implemented', 501 );
 		}
 		throw new ApiError( 'not found', 404 );
 	}
