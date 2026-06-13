@@ -1,4 +1,4 @@
-FROM php:8.1-cli
+FROM php:8.4-cli
 
 # Match CI locale settings
 ENV LC_ALL=en_US.UTF-8

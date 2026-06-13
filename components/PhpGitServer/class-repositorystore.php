@@ -414,7 +414,10 @@ class RepositoryStore {
 		$path = trim( $options['path'] ?? '', '/' );
 		$commit_sha = $this->resolve_ref( $repo, $ref, $options );
 		if ( Commit::is_null_hash( $commit_sha ) ) {
-			return array( 'files' => array(), 'items' => array(), 'next_cursor' => null, 'has_more' => false );
+			return array( 'files' => array(), 'items' => array(), 'entries' => array(), 'paths' => array(), 'ref' => $ref, 'next_cursor' => null, 'has_more' => false );
+		}
+		if ( $this->bool_option( $options, 'recursive' ) ) {
+			return $this->files_response( $this->list_files_recursive( $id, array_merge( $options, array( 'recursive' => false ) ) ), $ref, $options );
 		}
 		$oid   = '' === $path ? $repo->read_object( $commit_sha )->as_commit()->tree : $repo->find_hash_by_path( $path, $commit_sha );
 		$tree  = $repo->read_object( $oid )->as_tree();
@@ -429,7 +432,7 @@ class RepositoryStore {
 			);
 		}
 
-		return $this->paginate( 'files', $files, $options );
+		return $this->files_response( $files, $ref, $options );
 	}
 
 	public function get_file( $id, $path, $options = array() ) {
@@ -452,6 +455,15 @@ class RepositoryStore {
 		);
 	}
 
+	public function is_tree_path( $id, $path, $options = array() ) {
+		$repo       = $this->get_repo( $id );
+		$commit_sha = $this->resolve_ref( $repo, $options['ref'] ?? $this->read_metadata( $id )['default_branch'], $options );
+		$path       = trim( $path, '/' );
+		$oid        = '' === $path ? $repo->read_object( $commit_sha )->as_commit()->tree : $repo->find_hash_by_path( $path, $commit_sha );
+
+		return 'tree' === $repo->read_object( $oid )->get_object_type_name();
+	}
+
 	public function head_file( $id, $path, $options = array() ) {
 		$file = $this->get_file( $id, $path, $options );
 		unset( $file['content'] );
@@ -463,11 +475,29 @@ class RepositoryStore {
 		$files = $this->list_files_recursive( $id, $options );
 		$ref   = $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
 		$commit = $this->get_commit( $id, $ref, $options );
+		$commit_object = $this->get_repo( $id )->read_object( $commit['sha'] )->as_commit();
+		$author        = $this->parse_signature_identity( $commit_object->author );
 		foreach ( $files as &$file ) {
-			$file['commit'] = $commit;
+			$file['commit']          = $commit;
+			$file['last_commit_sha'] = $commit['sha'];
+			if ( 'blob' === ( $file['type'] ?? null ) ) {
+				$file['size'] = $this->get_file( $id, $file['path'], $options )['size'];
+			} else {
+				$file['size'] = 0;
+			}
 		}
 
-		return $this->paginate( 'files', $files, $options );
+		$response            = $this->paginate( 'files', $files, $options );
+		$response['ref']     = $ref;
+		$response['commits'] = array(
+			$commit['sha'] => array(
+				'author'  => $author['name'],
+				'date'    => $this->format_git_time( $commit_object->author_date ),
+				'message' => $commit['message'] ?? '',
+			),
+		);
+
+		return $response;
 	}
 
 	public function archive( $id, $options = array() ) {
@@ -2184,6 +2214,27 @@ class RepositoryStore {
 			'has_more'     => $next < count( $items ),
 			'hasMore'      => $next < count( $items ),
 		);
+	}
+
+	private function files_response( $files, $ref, $options ) {
+		$response = $this->paginate( 'files', $files, $options );
+		$response['entries'] = $response['files'];
+		$response['paths']   = array_values(
+			array_map(
+				static function ( $entry ) {
+					return $entry['path'];
+				},
+				array_filter(
+					$response['files'],
+					static function ( $entry ) {
+						return 'blob' === ( $entry['type'] ?? null );
+					}
+				)
+			)
+		);
+		$response['ref'] = $ref;
+
+		return $response;
 	}
 
 	private function read_metadata( $id, $allow_deleted = false ) {

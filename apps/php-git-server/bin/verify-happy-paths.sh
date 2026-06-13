@@ -59,6 +59,46 @@ json_value() {
 	'
 }
 
+json_entry_value() {
+	local collection="$1"
+	local path="$2"
+	local field="$3"
+	dc exec -T -e JSON_COLLECTION="$collection" -e JSON_PATH="$path" -e JSON_FIELD="$field" app php -r '
+		$value = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+		foreach (($value[getenv("JSON_COLLECTION")] ?? array()) as $entry) {
+			if (($entry["path"] ?? null) !== getenv("JSON_PATH")) {
+				continue;
+			}
+			$result = $entry[getenv("JSON_FIELD")] ?? null;
+			if (is_bool($result)) {
+				echo $result ? "true" : "false";
+			} elseif (is_array($result)) {
+				echo json_encode($result, JSON_UNESCAPED_SLASHES);
+			} else {
+				echo $result;
+			}
+			exit(0);
+		}
+		exit(1);
+	'
+}
+
+json_array_contains() {
+	local field="$1"
+	local expected="$2"
+	dc exec -T -e JSON_FIELD="$field" -e JSON_EXPECTED="$expected" app php -r '
+		$value = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+		foreach (explode(".", getenv("JSON_FIELD")) as $part) {
+			if ($part === "") {
+				continue;
+			}
+			$key = ctype_digit($part) ? (int) $part : $part;
+			$value = $value[$key];
+		}
+		echo in_array(getenv("JSON_EXPECTED"), is_array($value) ? $value : array(), true) ? "true" : "false";
+	'
+}
+
 html_attr_value() {
 	local field="$1"
 	dc exec -T -e HTML_FIELD="$field" app php -r '
@@ -532,8 +572,16 @@ grep -q 'range not satisfiable' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/head-file?path=docs/hello.txt" -I -H "$auth_header" -H 'Range: bytes=0-4')" == "206" ]]
 grep -qi 'content-range: bytes 0-4/' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/files" -H "$auth_header")" == "200" ]]
-grep -q 'docs' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs" -H "$auth_header")" == "200" ]]
+[[ "$(json_value ref < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(json_entry_value entries docs/hello.txt type < "$tmp_root/response.txt")" == "blob" ]]
+[[ "$(json_array_contains paths docs/hello.txt < "$tmp_root/response.txt")" == "true" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files/metadata?path=docs" -H "$auth_header")" == "200" ]]
+[[ "$(json_value ref < "$tmp_root/response.txt")" == "main" ]]
+[[ "$(json_entry_value files docs/hello.txt last_commit_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_entry_value files docs/hello.txt size < "$tmp_root/response.txt")" == "9" ]]
+[[ -n "$(json_value commits.$commit_sha.message < "$tmp_root/response.txt")" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/grep" \
 	-X POST \

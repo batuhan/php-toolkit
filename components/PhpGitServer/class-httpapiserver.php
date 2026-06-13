@@ -300,6 +300,10 @@ class HttpApiServer {
 			return;
 		}
 		if ( 'files' === $resource && 'GET' === $method && empty( $parts ) && isset( $query['path'] ) ) {
+			if ( $this->store->is_tree_path( $repo, $query['path'], $query ) ) {
+				$this->json( $response, 200, $this->store->list_files( $repo, $query ) );
+				return;
+			}
 			$this->json( $response, 200, $this->store->get_file( $repo, $query['path'], $query ) );
 			return;
 		}
