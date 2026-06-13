@@ -188,6 +188,12 @@ class RepositoryStore {
 				'created_at' => $metadata['created_at'] ?? null,
 			);
 		}
+		usort(
+			$branches,
+			static function ( $a, $b ) {
+				return strcmp( $a['name'], $b['name'] );
+			}
+		);
 
 		return $this->strict_paginate( 'branches', $branches, $options );
 	}
@@ -2682,15 +2688,40 @@ class RepositoryStore {
 
 	private function strict_page( $items, $options ) {
 		$limit  = min( 100, max( 1, (int) ( $options['limit'] ?? 20 ) ) );
-		$cursor = (int) ( $options['cursor'] ?? 0 );
+		$cursor = $this->strict_cursor_offset( $items, $options['cursor'] ?? 0 );
 		$page   = array_slice( $items, $cursor, $limit );
 		$next   = $cursor + count( $page );
 		$has_more = $next < count( $items );
 		return array(
 			'items'       => $page,
 			'has_more' => $has_more,
-			'next_cursor' => $has_more ? (string) $next : null,
+			'next_cursor' => $has_more ? $this->strict_next_cursor( $items, $page, $next ) : null,
 		);
+	}
+
+	private function strict_cursor_offset( $items, $cursor ) {
+		$cursor = (string) $cursor;
+		if ( '' === $cursor || ctype_digit( $cursor ) ) {
+			return (int) $cursor;
+		}
+		foreach ( $items as $index => $item ) {
+			if ( isset( $item['cursor'] ) && hash_equals( (string) $item['cursor'], $cursor ) ) {
+				return $index + 1;
+			}
+		}
+
+		return 0;
+	}
+
+	private function strict_next_cursor( $items, $page, $next ) {
+		if ( ! empty( $page ) ) {
+			$last = end( $page );
+			if ( is_array( $last ) && isset( $last['cursor'] ) ) {
+				return (string) $last['cursor'];
+			}
+		}
+
+		return (string) $next;
 	}
 
 	private function files_response( $files, $ref, $options ) {

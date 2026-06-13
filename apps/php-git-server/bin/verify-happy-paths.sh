@@ -1124,6 +1124,19 @@ file_header_head_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 	-d '{"target_branch":"api-reset","base_ref":"main"}')" == "200" ]]
 [[ "$(json_value target_branch < "$tmp_root/response.txt")" == "api-reset" ]]
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches?limit=1" -H "$auth_header")" == "200" ]]
+[[ "$(json_value has_more < "$tmp_root/response.txt")" == "true" ]]
+branch_first_name="$(json_value branches.0.name < "$tmp_root/response.txt")"
+branch_first_cursor="$(json_value branches.0.cursor < "$tmp_root/response.txt")"
+branch_next_cursor="$(json_value next_cursor < "$tmp_root/response.txt")"
+[[ "$branch_first_cursor" =~ ^b_[0-9a-f]{12}$ ]]
+[[ "$branch_next_cursor" == "$branch_first_cursor" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches?limit=1&cursor=$branch_next_cursor" -H "$auth_header")" == "200" ]]
+branch_second_name="$(json_value branches.0.name < "$tmp_root/response.txt")"
+branch_second_cursor="$(json_value branches.0.cursor < "$tmp_root/response.txt")"
+[[ "$branch_second_cursor" =~ ^b_[0-9a-f]{12}$ ]]
+[[ "$branch_second_name" != "$branch_first_name" ]]
+
 restore_body="$(printf '{"metadata":{"sha":"%s","target_branch":"api-reset","commit_message":"api restore commit"}}\n' "$commit_sha")"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/restore-commit" \
 	-X POST \
@@ -2019,6 +2032,19 @@ PHP
 [[ "$(json_has_field target < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_has_field commit_sha < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_has_field commitSha < "$tmp_root/response.txt")" == "false" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/tags?limit=1" -H "$auth_header")" == "200" ]]
+[[ "$(json_value has_more < "$tmp_root/response.txt")" == "true" ]]
+tag_first_name="$(json_value tags.0.name < "$tmp_root/response.txt")"
+tag_first_cursor="$(json_value tags.0.cursor < "$tmp_root/response.txt")"
+tag_next_cursor="$(json_value next_cursor < "$tmp_root/response.txt")"
+[[ "$tag_first_cursor" =~ ^t_[0-9a-f]{12}$ ]]
+[[ "$tag_next_cursor" == "$tag_first_cursor" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/tags?limit=1&cursor=$tag_next_cursor" -H "$auth_header")" == "200" ]]
+tag_second_name="$(json_value tags.0.name < "$tmp_root/response.txt")"
+tag_second_cursor="$(json_value tags.0.cursor < "$tmp_root/response.txt")"
+[[ "$tag_second_cursor" =~ ^t_[0-9a-f]{12}$ ]]
+[[ "$tag_second_name" != "$tag_first_name" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" -H "$auth_header")" == "200" ]]
 grep -q 'v1' "$tmp_root/response.txt"
