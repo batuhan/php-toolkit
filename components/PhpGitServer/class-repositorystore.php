@@ -939,24 +939,79 @@ class RepositoryStore {
 		return array( 'deleted' => true );
 	}
 
-	public function note( $id, $sha, $content = null, $append = false ) {
+	public function note( $id, $sha, $content = null, $append = false, $options = array() ) {
 		$metadata = $this->read_metadata( $id );
-		if ( null === $content ) {
-			return array( 'sha' => $sha, 'note' => $metadata['notes'][ $sha ] ?? null );
+		if ( ! $sha ) {
+			throw new ApiError( 'note sha is required', 422 );
 		}
+		if ( null === $content ) {
+			return array(
+				'sha'     => $sha,
+				'note'    => $metadata['notes'][ $sha ] ?? null,
+				'ref_sha' => $this->notes_ref_sha( $metadata ),
+			);
+		}
+		$base_ref = $this->notes_ref_sha( $metadata );
+		$this->assert_expected_notes_ref( $options, $base_ref );
 		$previous = $append ? ( $metadata['notes'][ $sha ] ?? '' ) : '';
 		$metadata['notes'][ $sha ] = $previous . $content;
+		$new_ref = $this->calculate_notes_ref_sha( $metadata['notes'] );
+		$metadata['notes_ref_sha'] = $new_ref;
 		$this->write_metadata( $id, $metadata );
 
-		return array( 'sha' => $sha, 'note' => $metadata['notes'][ $sha ] );
+		return $this->note_write_result( $sha, $base_ref, $new_ref );
 	}
 
-	public function delete_note( $id, $sha ) {
+	public function delete_note( $id, $sha, $options = array() ) {
 		$metadata = $this->read_metadata( $id );
+		if ( ! $sha ) {
+			throw new ApiError( 'note sha is required', 422 );
+		}
+		$base_ref = $this->notes_ref_sha( $metadata );
+		$this->assert_expected_notes_ref( $options, $base_ref );
 		unset( $metadata['notes'][ $sha ] );
+		$new_ref = $this->calculate_notes_ref_sha( $metadata['notes'] );
+		$metadata['notes_ref_sha'] = $new_ref;
 		$this->write_metadata( $id, $metadata );
 
-		return array( 'deleted' => true );
+		return $this->note_write_result( $sha, $base_ref, $new_ref );
+	}
+
+	private function notes_ref_sha( $metadata ) {
+		if ( ! empty( $metadata['notes_ref_sha'] ) ) {
+			return $metadata['notes_ref_sha'];
+		}
+
+		return $this->calculate_notes_ref_sha( $metadata['notes'] ?? array() );
+	}
+
+	private function calculate_notes_ref_sha( $notes ) {
+		if ( empty( $notes ) ) {
+			return Commit::NULL_HASH;
+		}
+		ksort( $notes );
+
+		return sha1( json_encode( $notes ) );
+	}
+
+	private function assert_expected_notes_ref( $options, $current_ref ) {
+		$expected = $options['expected_ref_sha'] ?? $options['expectedRefSha'] ?? null;
+		if ( null !== $expected && $expected !== $current_ref ) {
+			throw new ApiError( 'notes ref precondition failed', 409 );
+		}
+	}
+
+	private function note_write_result( $sha, $base_ref, $new_ref ) {
+		return array(
+			'sha'         => $sha,
+			'target_ref'  => 'refs/notes/commits',
+			'base_commit' => $base_ref,
+			'new_ref_sha' => $new_ref,
+			'result'      => array(
+				'success' => true,
+				'status'  => 'ok',
+			),
+		);
 	}
 
 	public function credential( $id, $name = null, $credential = null ) {

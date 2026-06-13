@@ -361,12 +361,18 @@ class HttpApiServer {
 		}
 		if ( 'POST' === $method || 'PUT' === $method || 'PATCH' === $method ) {
 			$this->authenticate( $request, $repo, 'git:write' );
-			$this->json( $response, 200, $this->store->note( $repo, $sha, $body['content'] ?? $body['note'] ?? '', $body['append'] ?? true ) );
+			$action = strtolower( (string) ( $body['action'] ?? '' ) );
+			if ( 'remove' === $action || 'delete' === $action ) {
+				$this->json( $response, 201, $this->store->delete_note( $repo, $sha, $body ) );
+				return;
+			}
+			$append = 'append' === $action || ( empty( $action ) && $this->bool_value( $body['append'] ?? false ) );
+			$this->json( $response, 201, $this->store->note( $repo, $sha, $body['content'] ?? $body['note'] ?? '', $append, $body ) );
 			return;
 		}
 		if ( 'DELETE' === $method ) {
 			$this->authenticate( $request, $repo, 'git:write' );
-			$this->json( $response, 200, $this->store->delete_note( $repo, $sha ) );
+			$this->json( $response, 201, $this->store->delete_note( $repo, $sha, $body ) );
 			return;
 		}
 		throw new ApiError( 'not found', 404 );

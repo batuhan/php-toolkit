@@ -807,18 +807,48 @@ grep -q '"name":"v1"' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" -H "$auth_header")" == "200" ]]
 grep -q 'v1' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes/$commit_sha" \
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
-	-d '{"content":"reviewed","append":false}')" == "200" ]]
-grep -q 'reviewed' "$tmp_root/response.txt"
+	-d "{\"sha\":\"$commit_sha\",\"note\":\"reviewed\",\"action\":\"add\"}")" == "201" ]]
+[[ "$(json_value target_ref < "$tmp_root/response.txt")" == "refs/notes/commits" ]]
+[[ "$(json_value result.success < "$tmp_root/response.txt")" == "true" ]]
+notes_ref_sha="$(json_value new_ref_sha < "$tmp_root/response.txt")"
+[[ "$notes_ref_sha" =~ ^[0-9a-f]{40}$ ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes/$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q 'reviewed' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q 'reviewed' "$tmp_root/response.txt"
+[[ "$(json_value ref_sha < "$tmp_root/response.txt")" == "$notes_ref_sha" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"sha\":\"$commit_sha\",\"note\":\" again\",\"action\":\"append\",\"expected_ref_sha\":\"$notes_ref_sha\"}")" == "201" ]]
+notes_ref_sha="$(json_value new_ref_sha < "$tmp_root/response.txt")"
+[[ "$notes_ref_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
+grep -q 'reviewed again' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
+	-X DELETE \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"sha\":\"$commit_sha\",\"expected_ref_sha\":\"0000000000000000000000000000000000000000\"}")" == "409" ]]
+grep -q 'notes ref precondition failed' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
+	-X DELETE \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"sha\":\"$commit_sha\",\"expected_ref_sha\":\"$notes_ref_sha\"}")" == "201" ]]
+[[ "$(json_value target_ref < "$tmp_root/response.txt")" == "refs/notes/commits" ]]
+[[ "$(json_value result.success < "$tmp_root/response.txt")" == "true" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials" \
 	-X POST \
