@@ -462,8 +462,7 @@ class GitEndpoint {
 			return false;
 		}
 
-		$old_oid = $header['old_oid'];
-		// @TODO: Verify the old_oid is the ref_name tip.
+		$old_oid = $header['old_oid'] ?: Commit::NULL_HASH;
 		$new_oid  = $header['new_oid'];
 		$ref_name = $header['ref_name'];
 		$storage_ref_name = $this->storage_ref_name( $ref_name );
@@ -474,6 +473,14 @@ class GitEndpoint {
 			$git_response->append_error_packet_line( '0000' );
 
 			// @TODO: Throw / catch?
+			return false;
+		}
+
+		$expected_old_oid_error = $this->validate_expected_old_oid( $storage_ref_name, $old_oid );
+		if ( $expected_old_oid_error ) {
+			$git_response->append_error_packet_line( "error $ref_name $expected_old_oid_error\n" );
+			$git_response->append_error_packet_line( '0000' );
+
 			return false;
 		}
 
@@ -544,6 +551,18 @@ class GitEndpoint {
 			'before' => $old_oid,
 			'after'  => $new_oid,
 		);
+	}
+
+	private function validate_expected_old_oid( $storage_ref_name, $old_oid ) {
+		$current_oid = Commit::NULL_HASH;
+		if ( $this->repository->branch_exists( $storage_ref_name ) ) {
+			$current_oid = $this->repository->get_branch_tip( $storage_ref_name );
+		}
+		if ( $current_oid !== $old_oid ) {
+			return 'stale info';
+		}
+
+		return null;
 	}
 
 	private function validate_ref_update( $ref_name, $old_oid, $new_oid ) {

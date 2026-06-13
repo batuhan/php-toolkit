@@ -519,24 +519,24 @@ RESPONSE
 		);
 
 		$test_cases = array(
-			'basic push' => array(
+			'create ref' => array(
 				'request'      => GitProtocolEncoderPipe::encode_packet_lines(
 					array(
-						"0000000000000000000000000000000000000000 $commit_oid refs/heads/main\0\n",
+						"0000000000000000000000000000000000000000 $commit_oid refs/heads/pushed\0\n",
 						'0000',
 					)
 				),
-				'expected_ref' => 'refs/heads/main',
+				'expected_ref' => 'refs/heads/pushed',
 				'expected_oid' => $commit_oid,
 			),
 			'delete ref' => array(
 				'request'      => GitProtocolEncoderPipe::encode_packet_lines(
 					array(
-						"$commit_oid 0000000000000000000000000000000000000000 refs/heads/main\0\n",
+						"$commit_oid 0000000000000000000000000000000000000000 refs/heads/pushed\0\n",
 						'0000',
 					)
 				),
-				'expected_ref' => 'refs/heads/main',
+				'expected_ref' => 'refs/heads/pushed',
 				'expected_oid' => null,
 			),
 		);
@@ -573,6 +573,52 @@ RESPONSE
 				);
 			}
 		}
+	}
+
+	public function test_handle_push_request_rejects_stale_old_oid() {
+		$readme_oid = $this->repository->add_object(
+			'blob',
+			'# Stale Content'
+		);
+		$tree_oid = $this->repository->add_object(
+			'tree',
+			GitProtocolEncoderPipe::encode_tree_bytes(
+				new Tree(
+					array(
+						new TreeEntry(
+							array(
+								'mode' => TreeEntry::FILE_MODE_REGULAR_NON_EXECUTABLE,
+								'name' => 'README.md',
+								'hash' => $readme_oid,
+							)
+						),
+					)
+				)
+			)
+		);
+		$new_commit_oid = $this->repository->add_object(
+			'commit',
+			"tree $tree_oid\nparent {$this->main_branch_oid}\nauthor Test <test@example.com> 1234567890 +0000\ncommitter Test <test@example.com> 1234567890 +0000\n\nStale push test\n"
+		);
+		$this->repository->set_branch_tip( 'refs/heads/stale', $this->dev_branch_oid );
+
+		$request = GitProtocolEncoderPipe::encode_packet_lines(
+			array(
+				"{$this->main_branch_oid} $new_commit_oid refs/heads/stale\0\n",
+				'0000',
+			)
+		);
+		$response = $this->getMockBuilder( BufferingResponseWriter::class )
+		                 ->onlyMethods( array( 'close_writing' ) )
+		                 ->getMock();
+		$git_encoder = new GitProtocolEncoderPipe( $response );
+
+		$result = $this->server->handle_push_request( $request, $git_encoder );
+		$response_body = $git_encoder->consume_all();
+
+		$this->assertFalse( $result );
+		$this->assertStringContainsString( "error refs/heads/stale stale info\n", $response_body );
+		$this->assertBinaryEquals( $this->dev_branch_oid, $this->repository->get_branch_tip( 'refs/heads/stale' ) );
 	}
 
 	public function test_dumb_info_refs_returns_plaintext_refs() {
