@@ -1591,45 +1591,73 @@ PHP
 [[ "$(json_value name < "$tmp_root/response.txt")" == "v1" ]]
 [[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 [[ "$(json_value message < "$tmp_root/response.txt")" == "tag created" ]]
+[[ "$(json_has_field target < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field commit_sha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field commitSha < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" -H "$auth_header")" == "200" ]]
 grep -q 'v1' "$tmp_root/response.txt"
+[[ -n "$(json_value tags.0.name < "$tmp_root/response.txt")" ]]
 [[ "$(json_value tags.0.cursor < "$tmp_root/response.txt")" =~ ^t_[0-9a-f]{12}$ ]]
 [[ "$(json_value tags.0.sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
 [[ "$(json_has_field items < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_has_field next_cursor < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_has_field nextCursor < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_has_field hasMore < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field tags.0 target < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field tags.0 commit_sha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field tags.0 commitSha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field tags.0 created_at < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field tags.0 createdAt < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags/v1" -X DELETE -H "$auth_header")" == "200" ]]
 [[ "$(json_value name < "$tmp_root/response.txt")" == "v1" ]]
 [[ "$(json_value message < "$tmp_root/response.txt")" == "tag deleted" ]]
 [[ "$(json_has_field deleted < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field sha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field target < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d "{\"sha\":\"$commit_sha\",\"note\":\"reviewed\",\"action\":\"add\"}")" == "201" ]]
+[[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 [[ "$(json_value target_ref < "$tmp_root/response.txt")" == "refs/notes/commits" ]]
+[[ "$(json_value base_commit < "$tmp_root/response.txt")" == "0000000000000000000000000000000000000000" ]]
 [[ "$(json_value result.success < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(json_value result.status < "$tmp_root/response.txt")" == "ok" ]]
 notes_ref_sha="$(json_value new_ref_sha < "$tmp_root/response.txt")"
 [[ "$notes_ref_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_has_field targetRef < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field baseCommit < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field newRefSha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field result ok < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q 'reviewed' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q 'reviewed' "$tmp_root/response.txt"
+[[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 [[ "$(json_value ref_sha < "$tmp_root/response.txt")" == "$notes_ref_sha" ]]
+[[ "$(json_has_field target_ref < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field refSha < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field new_ref_sha < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d "{\"sha\":\"$commit_sha\",\"note\":\" again\",\"action\":\"append\",\"expected_ref_sha\":\"$notes_ref_sha\"}")" == "201" ]]
+[[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(json_value target_ref < "$tmp_root/response.txt")" == "refs/notes/commits" ]]
+[[ "$(json_value base_commit < "$tmp_root/response.txt")" == "$notes_ref_sha" ]]
 notes_ref_sha="$(json_value new_ref_sha < "$tmp_root/response.txt")"
 [[ "$notes_ref_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_has_field targetRef < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field baseCommit < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field newRefSha < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q 'reviewed again' "$tmp_root/response.txt"
@@ -1646,8 +1674,14 @@ grep -q 'notes ref precondition failed' "$tmp_root/response.txt"
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d "{\"sha\":\"$commit_sha\",\"expected_ref_sha\":\"$notes_ref_sha\"}")" == "201" ]]
+[[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 [[ "$(json_value target_ref < "$tmp_root/response.txt")" == "refs/notes/commits" ]]
+[[ "$(json_value base_commit < "$tmp_root/response.txt")" == "$notes_ref_sha" ]]
 [[ "$(json_value result.success < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(json_value result.status < "$tmp_root/response.txt")" == "ok" ]]
+[[ "$(json_has_field targetRef < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field baseCommit < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_has_field newRefSha < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials" \
 	-X POST \
