@@ -1014,6 +1014,24 @@ grep -q 'hello diff' "$tmp_root/response.txt"
 	-d '{"include_globs":["docs/**"],"archive":{"prefix":"snapshot/"}}')" == "200" ]]
 tar -tzf "$tmp_root/response.txt" | grep -q 'snapshot/docs/diffed.txt'
 
+archive_headers="$tmp_root/archive-headers.txt"
+curl -sS -D "$archive_headers" -H "$auth_header" "$base_url/api/repos/$api_repo_id/archive" \
+	-H 'Content-Type: application/json' \
+	-X POST \
+	-d "{\"ref\":\"$diff_commit_sha\",\"include_globs\":[\"docs/**\"],\"max_blob_size\":9,\"archive\":{\"prefix\":\"limited/\"}}" \
+	-o "$tmp_root/archive-limited.tar.gz"
+grep -qi '^Cache-Control: no-store' "$archive_headers"
+grep -qi "Content-Disposition: attachment; filename=\"${api_repo_id//\//-}-${diff_commit_sha:0:12}.tar.gz\"" "$archive_headers"
+tar -tzf "$tmp_root/archive-limited.tar.gz" | grep -q 'limited/docs/hello.txt'
+if tar -tzf "$tmp_root/archive-limited.tar.gz" | grep -q 'limited/docs/diffed.txt'; then
+	echo "archive max_blob_size included an oversized diff blob" >&2
+	exit 1
+fi
+if tar -tzf "$tmp_root/archive-limited.tar.gz" | grep -q 'limited/docs/packed.txt'; then
+	echo "archive max_blob_size included an oversized blob" >&2
+	exit 1
+fi
+
 dc exec -T \
 	-e PHP_GIT_SERVER_SDK_BASE="$sdk_base_url" \
 	-e PHP_GIT_SERVER_SDK_REPO="$api_repo_id" \

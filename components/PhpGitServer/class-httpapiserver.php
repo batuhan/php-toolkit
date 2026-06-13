@@ -452,10 +452,12 @@ class HttpApiServer {
 			return;
 		}
 		if ( 'archive' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
-			$archive = $this->store->archive( $repo, array_merge( $query, $body ) );
+			$options = array_merge( $query, $body );
+			$archive = $this->store->archive( $repo, $options );
 			$response->send_http_code( 200 );
 			$response->send_header( 'Content-Type', 'application/gzip' );
-			$response->send_header( 'Content-Disposition', 'attachment; filename="' . basename( $repo ) . '.tar.gz"' );
+			$response->send_header( 'Cache-Control', 'no-store' );
+			$response->send_header( 'Content-Disposition', 'attachment; filename="' . $this->archive_filename( $repo, $options ) . '"' );
 			$response->send_header( 'Content-Length', strlen( $archive ) );
 			$response->append_bytes( $archive );
 			$response->close_writing();
@@ -889,6 +891,19 @@ class HttpApiServer {
 			'http_url' => $this->request_base_url( $request ) . '/' . ltrim( $repo_id, '/' ),
 			'message'  => 'repository created',
 		);
+	}
+
+	private function archive_filename( $repo, $options ) {
+		$record = $this->store->repo_record( $repo );
+		$ref    = $options['ref'] ?? $record['default_branch'] ?? 'HEAD';
+		$sha    = $this->store->resolve_repo_ref( $repo, $ref, $options );
+		$name   = preg_replace( '/[^A-Za-z0-9._-]+/', '-', trim( (string) $repo, '/' ) );
+		$name   = trim( $name, '-' );
+		if ( '' === $name ) {
+			$name = 'repository';
+		}
+
+		return $name . '-' . substr( $sha, 0, 12 ) . '.tar.gz';
 	}
 
 	private function validate_ref_update_policy( $claims, $ref_name, $old_oid, $new_oid, $repository ) {

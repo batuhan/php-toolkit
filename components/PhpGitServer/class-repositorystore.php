@@ -515,6 +515,7 @@ class RepositoryStore {
 		$gz  = $tmp . '.tar.gz';
 		$phar = new \PharData( $tar );
 		$prefix = $options['archive']['prefix'] ?? $options['prefix'] ?? '';
+		$max_blob_size = array_key_exists( 'max_blob_size', $options ) ? max( 0, (int) $options['max_blob_size'] ) : null;
 		foreach ( $this->list_files_recursive( $id, array_merge( $options, array( 'ref' => $options['ref'] ?? $this->read_metadata( $id )['default_branch'] ) ) ) as $entry ) {
 			if ( 'blob' !== $entry['type'] ) {
 				continue;
@@ -524,6 +525,9 @@ class RepositoryStore {
 				continue;
 			}
 			$file = $this->get_file( $id, $path, $options );
+			if ( null !== $max_blob_size && strlen( $file['content'] ) > $max_blob_size ) {
+				continue;
+			}
 			$phar->addFromString( $prefix . $path, $file['content'] );
 		}
 		$phar->compress( \Phar::GZ );
