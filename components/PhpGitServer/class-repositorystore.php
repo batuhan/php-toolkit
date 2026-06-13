@@ -472,30 +472,31 @@ class RepositoryStore {
 	}
 
 	public function list_files_metadata( $id, $options = array() ) {
-		$files = $this->list_files_recursive( $id, $options );
-		$ref   = $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
-		$commit = $this->get_commit( $id, $ref, $options );
-		$commit_object = $this->get_repo( $id )->read_object( $commit['sha'] )->as_commit();
-		$author        = $this->parse_signature_identity( $commit_object->author );
+		$repo       = $this->get_repo( $id );
+		$files      = $this->list_files_recursive( $id, $options );
+		$ref        = $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
+		$commit_sha = $this->resolve_ref( $repo, $ref, $options );
+		$last_commits = $this->last_touch_commits_for_files( $repo, $commit_sha, $files );
 		foreach ( $files as &$file ) {
-			$file['commit']          = $commit;
-			$file['last_commit_sha'] = $commit['sha'];
+			$last_commit_sha         = $last_commits[ $file['path'] ] ?? $commit_sha;
+			$file['last_commit_sha'] = $last_commit_sha;
 			if ( 'blob' === ( $file['type'] ?? null ) ) {
 				$file['size'] = $this->get_file( $id, $file['path'], $options )['size'];
 			} else {
 				$file['size'] = 0;
 			}
 		}
+		unset( $file );
 
-		$response            = $this->paginate( 'files', $files, $options );
+		$response            = $this->paginate( 'files', $files, array_merge( array( 'limit' => 200 ), $options ) );
 		$response['ref']     = $ref;
-		$response['commits'] = array(
-			$commit['sha'] => array(
-				'author'  => $author['name'],
-				'date'    => $this->format_git_time( $commit_object->author_date ),
-				'message' => $commit['message'] ?? '',
-			),
-		);
+		$response['commits'] = array();
+		foreach ( $response['files'] as $file ) {
+			$last_commit_sha = $file['last_commit_sha'];
+			if ( ! isset( $response['commits'][ $last_commit_sha ] ) ) {
+				$response['commits'][ $last_commit_sha ] = $this->commit_metadata_summary( $repo, $last_commit_sha );
+			}
+		}
 
 		return $response;
 	}
@@ -1685,6 +1686,47 @@ class RepositoryStore {
 
 			return null;
 		}
+	}
+
+	private function last_touch_commits_for_files( GitRepository $repo, $head, $files ) {
+		if ( Commit::is_null_hash( $head ) || empty( $files ) ) {
+			return array();
+		}
+		$pending = array();
+		foreach ( $files as $file ) {
+			if ( isset( $file['path'] ) ) {
+				$pending[ $file['path'] ] = true;
+			}
+		}
+		$last_commits = array();
+		$history      = array_unique( array_merge( array( $head ), $repo->get_ancestors_hashes( array( 'commit_hash' => $head, 'on_missing' => 'return-early' ) ) ) );
+		foreach ( $history as $sha ) {
+			if ( empty( $pending ) ) {
+				break;
+			}
+			if ( Commit::is_null_hash( $sha ) || ! $repo->has_object( $sha ) ) {
+				continue;
+			}
+			foreach ( array_keys( $pending ) as $path ) {
+				if ( $this->commit_touches_path( $repo, $sha, $path ) ) {
+					$last_commits[ $path ] = $sha;
+					unset( $pending[ $path ] );
+				}
+			}
+		}
+
+		return $last_commits;
+	}
+
+	private function commit_metadata_summary( GitRepository $repo, $sha ) {
+		$commit = $repo->read_object( $sha )->as_commit();
+		$author = $this->parse_signature_identity( $commit->author );
+
+		return array(
+			'author'  => $author['name'],
+			'date'    => $this->format_git_time( $commit->author_date ),
+			'message' => $commit->message,
+		);
 	}
 
 	private function serialize_diff_tree( $diff ) {

@@ -83,6 +83,23 @@ json_entry_value() {
 	'
 }
 
+json_entry_has_field() {
+	local collection="$1"
+	local path="$2"
+	local field="$3"
+	dc exec -T -e JSON_COLLECTION="$collection" -e JSON_PATH="$path" -e JSON_FIELD="$field" app php -r '
+		$value = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+		foreach (($value[getenv("JSON_COLLECTION")] ?? array()) as $entry) {
+			if (($entry["path"] ?? null) !== getenv("JSON_PATH")) {
+				continue;
+			}
+			echo array_key_exists(getenv("JSON_FIELD"), $entry) ? "true" : "false";
+			exit(0);
+		}
+		exit(1);
+	'
+}
+
 json_array_contains() {
 	local field="$1"
 	local expected="$2"
@@ -579,9 +596,12 @@ grep -qi 'content-range: bytes 0-4/' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/files/metadata?path=docs" -H "$auth_header")" == "200" ]]
 [[ "$(json_value ref < "$tmp_root/response.txt")" == "main" ]]
-[[ "$(json_entry_value files docs/hello.txt last_commit_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_entry_value files docs/hello.txt last_commit_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 [[ "$(json_entry_value files docs/hello.txt size < "$tmp_root/response.txt")" == "9" ]]
+[[ "$(json_entry_has_field files docs/hello.txt commit < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_entry_value files docs/blame.txt last_commit_sha < "$tmp_root/response.txt")" == "$blame_update_sha" ]]
 [[ -n "$(json_value commits.$commit_sha.message < "$tmp_root/response.txt")" ]]
+[[ "$(json_value commits.$blame_update_sha.message < "$tmp_root/response.txt")" == "blame update" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/grep" \
 	-X POST \
@@ -762,6 +782,7 @@ dc exec -T \
 	-e PHP_GIT_SERVER_SDK_REPO="$api_repo_id" \
 	-e PHP_GIT_SERVER_SDK_FORK="$fork_repo_id" \
 	-e PHP_GIT_SERVER_SDK_BASE_COMMIT="$commit_sha" \
+	-e PHP_GIT_SERVER_SDK_BLAME_COMMIT="$blame_update_sha" \
 	-e PHP_GIT_SERVER_SDK_PATH_COMMIT="$multi_path_diff_sha" \
 	app php <<'PHP'
 <?php
@@ -839,13 +860,14 @@ $head = $repo->head_file( 'docs/hello.txt' );
 $assert( (int) ( $head['size'] ?? 0 ) === 9, 'SDK head_file returned wrong size' );
 $metadata = $repo->list_files_with_metadata( array( 'path' => 'docs' ) );
 $metadata_files = $metadata['files'] ?? $metadata['items'] ?? array();
-$assert(
-	(bool) array_filter(
-		$metadata_files,
-		static fn ( $entry ) => ( $entry['path'] ?? '' ) === 'docs/hello.txt'
-	),
-	'SDK metadata listing did not include docs/hello.txt'
-);
+$metadata_by_path = array_column( $metadata_files, null, 'path' );
+$hello_metadata = $metadata_by_path['docs/hello.txt'] ?? array();
+$blame_metadata = $metadata_by_path['docs/blame.txt'] ?? array();
+$assert( ! empty( $hello_metadata ), 'SDK metadata listing did not include docs/hello.txt' );
+$assert( ( $hello_metadata['last_commit_sha'] ?? '' ) === getenv( 'PHP_GIT_SERVER_SDK_BASE_COMMIT' ), 'SDK metadata listing returned the wrong last commit for docs/hello.txt' );
+$assert( ! array_key_exists( 'commit', $hello_metadata ), 'SDK metadata listing embedded per-file commit metadata' );
+$assert( ( $blame_metadata['last_commit_sha'] ?? '' ) === getenv( 'PHP_GIT_SERVER_SDK_BLAME_COMMIT' ), 'SDK metadata listing returned the wrong last commit for docs/blame.txt' );
+$assert( ( $metadata['commits'][ getenv( 'PHP_GIT_SERVER_SDK_BLAME_COMMIT' ) ]['message'] ?? '' ) === 'blame update', 'SDK metadata listing omitted commit metadata map entry' );
 $path_commits = $repo->list_commits( array( 'path' => 'docs/filter-a.txt' ) );
 $path_commit_shas = array_column( $path_commits['commits'] ?? array(), 'sha' );
 $assert( in_array( getenv( 'PHP_GIT_SERVER_SDK_PATH_COMMIT' ), $path_commit_shas, true ), 'SDK path-filtered history omitted the matching commit' );
