@@ -18,9 +18,11 @@ class GitEndpoint {
 	 * @var GitRepository
 	 */
 	private $repository;
+	private $options;
 
-	public function __construct( GitRepository $repository ) {
+	public function __construct( GitRepository $repository, $options = array() ) {
 		$this->repository = $repository;
+		$this->options    = $options;
 	}
 
 	public function handle_request( $path, $request_bytes, ResponseWriteStream $http_response ) {
@@ -424,6 +426,13 @@ class GitEndpoint {
 
 		// Handle deletion.
 		if ( Commit::is_null_hash( $new_oid ) ) {
+			$policy_error = $this->validate_ref_update( $ref_name, $old_oid, $new_oid );
+			if ( $policy_error ) {
+				$git_response->append_error_packet_line( "error $ref_name $policy_error\n" );
+				$git_response->append_error_packet_line( '0000' );
+
+				return false;
+			}
 			if ( $this->repository->delete_branch( $ref_name ) ) {
 				$git_response->append_packet_line( "ok $ref_name\n" );
 			} else {
@@ -453,6 +462,13 @@ class GitEndpoint {
 
 		try {
 			$this->repository->read_object( $new_oid );
+			$policy_error = $this->validate_ref_update( $ref_name, $old_oid, $new_oid );
+			if ( $policy_error ) {
+				$git_response->append_error_packet_line( "error $ref_name $policy_error\n" );
+				$git_response->append_error_packet_line( '0000' );
+
+				return false;
+			}
 			$this->repository->set_branch_tip( $ref_name, $new_oid );
 		} catch ( GitException $e ) {
 			$git_response->append_error_packet_line( "error processing pack: $new_oid\n" );
@@ -466,6 +482,14 @@ class GitEndpoint {
 		$git_response->append_packet_line( '0000' );
 
 		return true;
+	}
+
+	private function validate_ref_update( $ref_name, $old_oid, $new_oid ) {
+		if ( ! isset( $this->options['ref_update_validator'] ) || ! is_callable( $this->options['ref_update_validator'] ) ) {
+			return null;
+		}
+
+		return call_user_func( $this->options['ref_update_validator'], $ref_name, $old_oid, $new_oid, $this->repository );
 	}
 
 	/**

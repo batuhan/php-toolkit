@@ -25,6 +25,13 @@ class GitRepository {
 	private $fs;
 
 	/**
+	 * The filesystem root where Git objects are stored.
+	 *
+	 * @var Filesystem
+	 */
+	private $object_fs;
+
+	/**
 	 * Structured data parsed from the repository `config` file.
 	 *
 	 * @var array
@@ -37,12 +44,13 @@ class GitRepository {
 		Filesystem $fs,
 		$options = array()
 	) {
-		$this->fs = $fs;
+		$this->fs        = $fs;
+		$this->object_fs = $options['object_storage_filesystem'] ?? $fs;
 		$this->initialize_filesystem( $options );
 	}
 
 	public function get_object_storage_filesystem() {
-		return $this->fs;
+		return $this->object_fs;
 	}
 
 	private function initialize_filesystem( $options = array() ) {
@@ -53,9 +61,15 @@ class GitRepository {
 			'refs/remotes',
 		);
 		foreach ( $paths as $path ) {
+			if ( 'objects' === $path ) {
+				continue;
+			}
 			if ( ! $this->fs->is_dir( $path ) ) {
 				$this->fs->mkdir( $path );
 			}
+		}
+		if ( ! $this->object_fs->is_dir( 'objects' ) ) {
+			$this->object_fs->mkdir( 'objects' );
 		}
 		if ( ! $this->fs->is_file( 'HEAD' ) ) {
 			// Initialize the repository with a default branch.
@@ -147,7 +161,7 @@ class GitRepository {
 
 	public function read_object( $oid ) {
 		$object_path = $this->get_storage_path( $oid );
-		if ( ! $this->fs->is_file( $object_path ) ) {
+		if ( ! $this->object_fs->is_file( $object_path ) ) {
 			throw new GitException(
 				sprintf(
 					'Object %s not available in the local repository',
@@ -157,7 +171,7 @@ class GitRepository {
 		}
 
 		$producer = new GitObjectDecoder(
-			$this->fs->open_read_stream( $this->get_storage_path( $oid ) )
+			$this->object_fs->open_read_stream( $this->get_storage_path( $oid ) )
 		);
 		$producer->read_header();
 
@@ -201,7 +215,7 @@ class GitRepository {
 	}
 
 	public function has_object( $oid ) {
-		return $this->fs->is_file( $this->get_storage_path( $oid ) );
+		return $this->object_fs->is_file( $this->get_storage_path( $oid ) );
 	}
 
 	public function has_all_objects_from_commit( $commit_hash, $path = '/' ) {

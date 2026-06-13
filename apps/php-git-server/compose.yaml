@@ -1,0 +1,33 @@
+services:
+  app:
+    build:
+      context: .
+    ports:
+      - "8080:80"
+    environment:
+      PHP_GIT_SERVER_ADMIN_PASSWORD: "${PHP_GIT_SERVER_ADMIN_PASSWORD:-admin}"
+      PHP_GIT_SERVER_DATA_DIR: "/data"
+      PHP_GIT_SERVER_PUBLIC_BASE_URL: "${PHP_GIT_SERVER_PUBLIC_BASE_URL:-http://localhost:8080}"
+      PHP_GIT_SERVER_JWT_PRIVATE_KEY_FILE: "/data/jwt-private.pem"
+      DB_DSN: "mysql:host=mysql;dbname=php_git_server;charset=utf8mb4"
+      DB_USER: "php_git_server"
+      DB_PASSWORD: "php_git_server"
+    volumes:
+      - ../..:/workspace
+      - php_git_server_data:/data
+    depends_on:
+      - mysql
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: "php_git_server"
+      MYSQL_USER: "php_git_server"
+      MYSQL_PASSWORD: "php_git_server"
+      MYSQL_ROOT_PASSWORD: "root"
+    volumes:
+      - php_git_server_mysql:/var/lib/mysql
+
+volumes:
+  php_git_server_data:
+  php_git_server_mysql:

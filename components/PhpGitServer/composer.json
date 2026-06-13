@@ -1,0 +1,28 @@
+{
+    "name": "wp-php-toolkit/php-git-server",
+    "description": "PHP SDK and server components compatible with PHP Git Server APIs.",
+    "type": "library",
+    "license": "GPL-2.0-or-later",
+    "keywords": [
+        "wordpress",
+        "php-toolkit",
+        "git",
+        "lfs",
+        "jwt"
+    ],
+    "require": {
+        "php": ">=7.2",
+        "wp-php-toolkit/git": "^0.9",
+        "wp-php-toolkit/http-server": "^0.9",
+        "wp-php-toolkit/http-client": "^0.9",
+        "wp-php-toolkit/filesystem": "^0.9"
+    },
+    "autoload": {
+        "classmap": [
+            "./"
+        ],
+        "exclude-from-classmap": [
+            "/Tests/"
+        ]
+    }
+}

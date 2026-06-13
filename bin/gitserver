@@ -1,0 +1,30 @@
+#!/usr/bin/env php
+<?php
+
+require __DIR__ . '/../vendor/autoload.php';
+
+use WordPress\PhpGitServer\HttpApiServer;
+use WordPress\PhpGitServer\RepositoryStore;
+use WordPress\HttpServer\TcpServer;
+
+$host = getenv( 'PHP_GIT_SERVER_HOST' ) ?: '127.0.0.1';
+$port = (int) ( getenv( 'PHP_GIT_SERVER_PORT' ) ?: 8080 );
+$root = getenv( 'PHP_GIT_SERVER_ROOT' ) ?: getcwd() . '/.php-git-server';
+$public_key = getenv( 'PHP_GIT_SERVER_JWT_PUBLIC_KEY' );
+
+$server = new HttpApiServer(
+	new RepositoryStore( $root ),
+	array(
+		'public_keys'             => $public_key ? array( $public_key ) : array(),
+		'allow_unverified_tokens' => ! $public_key && getenv( 'PHP_GIT_SERVER_ALLOW_UNVERIFIED_JWT' ),
+	)
+);
+
+$tcp = new TcpServer( $host, $port );
+$tcp->set_handler( array( $server, 'handle_request' ) );
+$tcp->serve(
+	function ( $listen_host, $listen_port ) use ( $root ) {
+		echo "PHP Git Server listening on http://{$listen_host}:{$listen_port}\n";
+		echo "Repository root: {$root}\n";
+	}
+);

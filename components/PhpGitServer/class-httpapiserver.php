@@ -1,0 +1,650 @@
+<?php
+
+namespace WordPress\PhpGitServer;
+
+use Exception;
+use WordPress\Git\GitEndpoint;
+use WordPress\HttpServer\IncomingRequest;
+use WordPress\HttpServer\Response\ResponseWriteStream;
+
+class HttpApiServer {
+	private $store;
+	private $options;
+
+	public function __construct( RepositoryStore $store, $options = array() ) {
+		$this->store   = $store;
+		$this->options = array_merge(
+			array(
+				'public_keys'             => array(),
+				'allow_unverified_tokens' => false,
+			),
+			$options
+		);
+	}
+
+	public function handle_request( IncomingRequest $request, ResponseWriteStream $response ) {
+		try {
+			$url  = $request->get_parsed_url();
+			$path = $url->pathname;
+			if ( $this->is_git_request( $path ) ) {
+				$this->handle_git_request( $request, $response );
+				return;
+			}
+			if ( false !== strpos( $path, '.git/info/lfs/' ) ) {
+				$this->handle_lfs_request( $request, $response );
+				return;
+			}
+			$this->handle_api_request( $request, $response );
+		} catch ( ApiError $e ) {
+			$this->json( $response, $e->status_code, array( 'error' => $e->getMessage() ) );
+		} catch ( PhpGitServerException $e ) {
+			$this->json( $response, 401, array( 'error' => $e->getMessage() ) );
+		} catch ( Exception $e ) {
+			$this->json( $response, 500, array( 'error' => $e->getMessage() ) );
+		}
+	}
+
+	private function handle_api_request( IncomingRequest $request, ResponseWriteStream $response ) {
+		$method = strtoupper( $request->method );
+		$path   = trim( $request->get_parsed_url()->pathname, '/' );
+		$query  = array();
+		parse_str( ltrim( $request->get_parsed_url()->search ?? '', '?' ), $query );
+		$body   = $this->json_body( $request );
+		$parts  = explode( '/', $path );
+		if ( 'api' === ( $parts[0] ?? '' ) ) {
+			array_shift( $parts );
+		}
+
+		if ( array( 'repos' ) === $parts && 'GET' === $method ) {
+			$claims = $this->authenticate( $request, null, 'org:read' );
+			unset( $claims );
+			$this->json( $response, 200, $this->store->list_repos( $query ) );
+			return;
+		}
+
+		if ( array( 'repos' ) === $parts && 'POST' === $method ) {
+			$claims = $this->authenticate( $request, $body['id'] ?? null, 'repo:write' );
+			$id     = $body['id'] ?? $claims['repo'] ?? null;
+			if ( ! $id ) {
+				throw new ApiError( 'repository id is required', 422 );
+			}
+			$this->json( $response, 201, $this->store->create_repo( $id, $body ) );
+			return;
+		}
+
+		if ( 'repos' !== ( $parts[0] ?? '' ) || ! isset( $parts[1] ) ) {
+			throw new ApiError( 'not found', 404 );
+		}
+
+		list( $repo, $rest ) = $this->split_repo_resource( array_slice( $parts, 1 ) );
+
+		if ( empty( $rest ) ) {
+			if ( 'GET' === $method ) {
+				$this->authenticate( $request, $repo, 'git:read' );
+				$this->json( $response, 200, $this->store->repo_record( $repo ) );
+				return;
+			}
+			if ( 'PATCH' === $method || 'PUT' === $method ) {
+				$this->authenticate( $request, $repo, 'repo:write' );
+				$this->json( $response, 200, $this->store->update_repo( $repo, $body ) );
+				return;
+			}
+			if ( 'DELETE' === $method ) {
+				$this->authenticate( $request, $repo, 'repo:write' );
+				$this->json( $response, 200, $this->store->delete_repo( $repo ) );
+				return;
+			}
+		}
+
+		$resource = $rest[0] ?? '';
+		if ( 'branches' === $resource ) {
+			$this->handle_branches( $request, $response, $repo, array_slice( $rest, 1 ), $query, $body );
+			return;
+		}
+		if ( 'merge' === $resource ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 200, $this->store->merge_branch( $repo, $body['sourceBranch'] ?? $body['source_branch'] ?? $body['source'] ?? null, $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main', $body ) );
+			return;
+		}
+		if ( 'commits' === $resource || 'commit' === $resource || 'diff' === $resource || 'diff-commit' === $resource || 'commit-pack' === $resource || 'reset-commits' === $resource || 'restore-commit' === $resource ) {
+			$this->handle_commits( $request, $response, $repo, $resource, array_slice( $rest, 1 ), $query, $body );
+			return;
+		}
+		if ( 'files' === $resource || 'file' === $resource || 'archive' === $resource || 'grep' === $resource || 'blame' === $resource || 'head-file' === $resource || 'list-files-metadata' === $resource ) {
+			$this->handle_files( $request, $response, $repo, $resource, array_slice( $rest, 1 ), $query, $body );
+			return;
+		}
+		if ( 'tags' === $resource ) {
+			$this->handle_tags( $request, $response, $repo, array_slice( $rest, 1 ), $query, $body );
+			return;
+		}
+		if ( 'notes' === $resource || 'notes-read' === $resource || 'notes-write' === $resource || 'notes-delete' === $resource ) {
+			$this->handle_notes( $request, $response, $repo, array_slice( $rest, 1 ), $body, $query );
+			return;
+		}
+		if ( 'credentials' === $resource || 'git-credentials' === $resource ) {
+			$this->handle_credentials( $request, $response, $repo, array_slice( $rest, 1 ), $body );
+			return;
+		}
+		if ( 'pull-upstream' === $resource ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 202, array( 'status' => 'queued' ) );
+			return;
+		}
+		if ( 'unset-base-repo' === $resource || 'base' === $resource ) {
+			$this->authenticate( $request, $repo, 'repo:write' );
+			$this->json( $response, 200, $this->store->unset_base_repo( $repo ) );
+			return;
+		}
+
+		throw new ApiError( 'not found', 404 );
+	}
+
+	private function handle_branches( IncomingRequest $request, ResponseWriteStream $response, $repo, $parts, $query, $body ) {
+		$method = strtoupper( $request->method );
+		if ( 'GET' === $method && empty( $parts ) ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->list_branches( $repo, $query ) );
+			return;
+		}
+		if ( 'GET' === $method && isset( $parts[0] ) && 'diff' === $parts[0] ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['branch'] ?? null, $query['base'] ?? $query['baseBranch'] ?? null, $query ) );
+			return;
+		}
+		if ( 'POST' === $method && ( empty( $parts ) || ( isset( $parts[0] ) && 'create' === $parts[0] ) ) ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 201, $this->store->create_branch( $repo, $body['name'] ?? $body['branch'] ?? $body['targetBranch'] ?? $body['target_branch'] ?? null, $body['from'] ?? $body['fromRef'] ?? $body['baseRef'] ?? $body['base_ref'] ?? null ) );
+			return;
+		}
+		if ( 'DELETE' === $method && empty( $parts ) ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 200, $this->store->delete_branch( $repo, $query['name'] ?? $query['branch'] ?? $query['targetBranch'] ?? $query['target_branch'] ?? $body['name'] ?? $body['branch'] ?? null ) );
+			return;
+		}
+		if ( 'DELETE' === $method && isset( $parts[0] ) ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 200, $this->store->delete_branch( $repo, rawurldecode( $parts[0] ) ) );
+			return;
+		}
+		if ( 'POST' === $method && isset( $parts[0], $parts[1] ) && 'merge' === $parts[1] ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 200, $this->store->merge_branch( $repo, rawurldecode( $parts[0] ), $body['targetBranch'] ?? $body['target'] ?? 'main', $body ) );
+			return;
+		}
+		throw new ApiError( 'not found', 404 );
+	}
+
+	private function handle_commits( IncomingRequest $request, ResponseWriteStream $response, $repo, $resource, $parts, $query, $body ) {
+		$method = strtoupper( $request->method );
+		if ( 'GET' === $method && 'commit' === $resource ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->get_commit( $repo, $query['sha'] ?? $query['ref'] ?? $query['commitSha'] ?? $query['commit_sha'] ?? 'HEAD' ) );
+			return;
+		}
+		if ( 'GET' === $method && 'diff' === $resource ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['sha'] ?? null, $query['base'] ?? null, $query ) );
+			return;
+		}
+		if ( 'GET' === $method && 'commits' === $resource && isset( $parts[0], $parts[1] ) && 'diff' === $parts[1] ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, rawurldecode( $parts[0] ), $query['base'] ?? null, $query ) );
+			return;
+		}
+		if ( 'GET' === $method && 'commits' === $resource && isset( $parts[0] ) && 'branch-diff' === $parts[0] ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['branch'] ?? null, $query['base'] ?? $query['baseBranch'] ?? null, $query ) );
+			return;
+		}
+		if ( 'GET' === $method && 'commits' === $resource && isset( $query['head'] ) ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'], $query['base'] ?? null, $query ) );
+			return;
+		}
+		if ( 'GET' === $method && 'commits' === $resource && empty( $parts ) ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->list_commits( $repo, $query ) );
+			return;
+		}
+		if ( 'GET' === $method && 'commits' === $resource && isset( $parts[0] ) ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->get_commit( $repo, rawurldecode( $parts[0] ) ) );
+			return;
+		}
+		if ( 'POST' === $method && ( 'restore-commit' === $resource || ( 'commits' === $resource && isset( $parts[0] ) && 'restore' === $parts[0] ) ) ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 201, $this->store->restore_commit( $repo, $body['commitSha'] ?? $body['commit_sha'] ?? $body['sha'] ?? null, $body['targetBranch'] ?? $body['target_branch'] ?? null, $body ) );
+			return;
+		}
+		if ( 'POST' === $method && 'reset-commits' === $resource ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 200, $this->store->reset_commits( $repo, $body['commitSha'] ?? $body['commit_sha'] ?? $body['sha'] ?? null, $body['targetBranch'] ?? $body['target_branch'] ?? null ) );
+			return;
+		}
+		if ( 'POST' === $method && 'diff-commit' === $resource ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 201, $this->store->create_commit_from_diff( $repo, $body ) );
+			return;
+		}
+		if ( 'POST' === $method && 'commit-pack' === $resource ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 201, $this->store->create_commit_from_pack( $repo, $body ) );
+			return;
+		}
+		if ( 'POST' === $method ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 201, $this->store->create_commit_from_files( $repo, $body ) );
+			return;
+		}
+		throw new ApiError( 'not found', 404 );
+	}
+
+	private function handle_files( IncomingRequest $request, ResponseWriteStream $response, $repo, $resource, $parts, $query, $body ) {
+		$method = strtoupper( $request->method );
+		$this->authenticate( $request, $repo, 'git:read' );
+		if ( 'file' === $resource && ( 'GET' === $method || 'HEAD' === $method ) && isset( $query['path'] ) ) {
+			$this->stream_file( $request, $response, $repo, $query['path'], $query, 'HEAD' === $method );
+			return;
+		}
+		if ( ( 'head-file' === $resource || 'files' === $resource ) && 'HEAD' === $method && isset( $query['path'] ) ) {
+			$file = $this->store->head_file( $repo, $query['path'], $query );
+			$response->send_http_code( 200 );
+			$response->send_header( 'ETag', $file['etag'] );
+			$response->send_header( 'Content-Length', $file['size'] );
+			$response->send_header( 'Last-Modified', $file['lastModified'] );
+			$response->close_writing();
+			return;
+		}
+		if ( 'files' === $resource && 'GET' === $method && empty( $parts ) && isset( $query['path'] ) ) {
+			$this->json( $response, 200, $this->store->get_file( $repo, $query['path'], $query ) );
+			return;
+		}
+		if ( 'head-file' === $resource && 'GET' === $method ) {
+			$this->json( $response, 200, $this->store->head_file( $repo, $query['path'] ?? '', $query ) );
+			return;
+		}
+		if ( ( 'list-files-metadata' === $resource || 'files' === $resource ) && 'GET' === $method && ( 'list-files-metadata' === $resource || ( isset( $parts[0] ) && 'metadata' === $parts[0] ) ) ) {
+			$this->json( $response, 200, $this->store->list_files_metadata( $repo, $query ) );
+			return;
+		}
+		if ( 'files' === $resource && 'GET' === $method ) {
+			$this->json( $response, 200, $this->store->list_files( $repo, $query ) );
+			return;
+		}
+		if ( 'grep' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
+			$this->json( $response, 200, $this->store->grep( $repo, $body['query'] ?? $body['q'] ?? $body['pattern'] ?? $query['q'] ?? $query['pattern'] ?? '', array_merge( $query, $body ) ) );
+			return;
+		}
+		if ( 'archive' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
+			$archive = $this->store->archive( $repo, array_merge( $query, $body ) );
+			$response->send_http_code( 200 );
+			$response->send_header( 'Content-Type', 'application/gzip' );
+			$response->send_header( 'Content-Disposition', 'attachment; filename="' . basename( $repo ) . '.tar.gz"' );
+			$response->send_header( 'Content-Length', strlen( $archive ) );
+			$response->append_bytes( $archive );
+			$response->close_writing();
+			return;
+		}
+		if ( 'blame' === $resource && 'GET' === $method ) {
+			$this->json( $response, 200, $this->store->blame( $repo, $query['path'] ?? '', $query ) );
+			return;
+		}
+		unset( $body );
+		throw new ApiError( 'not found', 404 );
+	}
+
+	private function handle_tags( IncomingRequest $request, ResponseWriteStream $response, $repo, $parts, $query, $body ) {
+		$method = strtoupper( $request->method );
+		if ( 'GET' === $method ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->list_tags( $repo, $query ) );
+			return;
+		}
+		if ( 'POST' === $method ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 201, $this->store->create_tag( $repo, $body['name'] ?? null, $body['sha'] ?? $body['ref'] ?? 'HEAD' ) );
+			return;
+		}
+		if ( 'DELETE' === $method && isset( $parts[0] ) ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 200, $this->store->delete_tag( $repo, rawurldecode( $parts[0] ) ) );
+			return;
+		}
+		throw new ApiError( 'not found', 404 );
+	}
+
+	private function handle_notes( IncomingRequest $request, ResponseWriteStream $response, $repo, $parts, $body, $query = array() ) {
+		$method = strtoupper( $request->method );
+		$sha    = rawurldecode( $parts[0] ?? ( $body['sha'] ?? $body['commitSha'] ?? $body['commit_sha'] ?? $query['sha'] ?? $query['commitSha'] ?? $query['commit_sha'] ?? '' ) );
+		if ( 'GET' === $method ) {
+			$this->authenticate( $request, $repo, 'git:read' );
+			$this->json( $response, 200, $this->store->note( $repo, $sha ) );
+			return;
+		}
+		if ( 'POST' === $method || 'PUT' === $method || 'PATCH' === $method ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 200, $this->store->note( $repo, $sha, $body['content'] ?? $body['note'] ?? '', $body['append'] ?? true ) );
+			return;
+		}
+		if ( 'DELETE' === $method ) {
+			$this->authenticate( $request, $repo, 'git:write' );
+			$this->json( $response, 200, $this->store->delete_note( $repo, $sha ) );
+			return;
+		}
+		throw new ApiError( 'not found', 404 );
+	}
+
+	private function handle_credentials( IncomingRequest $request, ResponseWriteStream $response, $repo, $parts, $body ) {
+		$method = strtoupper( $request->method );
+		$this->authenticate( $request, $repo, 'repo:write' );
+		$name = rawurldecode( $parts[0] ?? ( $body['id'] ?? $body['name'] ?? 'default' ) );
+		if ( 'DELETE' === $method ) {
+			$this->json( $response, 200, $this->store->credential( $repo, $name, null ) );
+			return;
+		}
+		$this->json( $response, 200, $this->store->credential( $repo, $name, $body ) );
+	}
+
+	private function handle_git_request( IncomingRequest $request, ResponseWriteStream $response ) {
+		$repo_id = $this->repo_from_git_path( $request->get_parsed_url()->pathname );
+		$scope   = 'GET' === strtoupper( $request->method ) ? 'git:read' : 'git:write';
+		$claims  = $this->authenticate( $request, $repo_id, $scope );
+		$endpoint = new GitEndpoint(
+			$this->store->get_repo( $repo_id ),
+			array(
+				'ref_update_validator' => function ( $ref_name, $old_oid, $new_oid, $repository ) use ( $claims ) {
+					return $this->validate_ref_update_policy( $claims, $ref_name, $old_oid, $new_oid, $repository );
+				},
+			)
+		);
+		$path     = $this->git_service_path( $request->get_parsed_url()->pathname );
+		$query    = ltrim( $request->get_parsed_url()->search ?? '', '?' );
+		if ( $query ) {
+			$path .= '?' . $query;
+		}
+		$endpoint->handle_request( $path, $request->body_stream ? $request->body_stream->consume_all() : '', $response );
+	}
+
+	private function handle_lfs_request( IncomingRequest $request, ResponseWriteStream $response ) {
+		$repo_id = $this->repo_from_git_path( $request->get_parsed_url()->pathname );
+		$method  = strtoupper( $request->method );
+		$path    = $request->get_parsed_url()->pathname;
+		if ( false !== strpos( $path, '/objects/batch' ) ) {
+			$body = $this->json_body( $request );
+			$this->authenticate( $request, $repo_id, ( $body['operation'] ?? 'download' ) === 'upload' ? 'git:write' : 'git:read' );
+			$base = preg_replace( '#/objects/batch$#', '', $this->request_base_url( $request ) . $path );
+			$this->json( $response, 200, $this->store->lfs_batch( $repo_id, $body['operation'] ?? 'download', $body['objects'] ?? array(), $base ) );
+			return;
+		}
+		if ( preg_match( '#/objects/([0-9a-f]{64})$#', $path, $matches ) ) {
+			if ( 'PUT' === $method ) {
+				$this->authenticate( $request, $repo_id, 'git:write' );
+				$this->store->put_lfs_object( $repo_id, $matches[1], $request->body_stream ? $request->body_stream->consume_all() : '' );
+				$response->send_http_code( 200 );
+				$response->close_writing();
+				return;
+			}
+			if ( 'GET' === $method ) {
+				$this->authenticate( $request, $repo_id, 'git:read' );
+				$bytes = $this->store->get_lfs_object( $repo_id, $matches[1] );
+				$response->send_http_code( 200 );
+				$response->send_header( 'Content-Type', 'application/octet-stream' );
+				$response->send_header( 'Content-Length', strlen( $bytes ) );
+				$response->append_bytes( $bytes );
+				$response->close_writing();
+				return;
+			}
+		}
+		throw new ApiError( 'not found', 404 );
+	}
+
+	private function authenticate( IncomingRequest $request, $repo, $scope ) {
+		$token = $this->bearer_token( $request );
+		if ( ! $token ) {
+			throw new PhpGitServerException( 'missing token' );
+		}
+		if ( ! empty( $this->options['public_keys'] ) ) {
+			return Jwt::verify( $token, $this->options['public_keys'], array( 'repo' => $repo, 'scope' => $scope ) );
+		}
+		if ( ! $this->options['allow_unverified_tokens'] ) {
+			throw new PhpGitServerException( 'JWT public key is not configured' );
+		}
+		$claims = Jwt::decode_unverified( $token );
+		Jwt::validate_claims( $claims, array( 'repo' => $repo, 'scope' => $scope ) );
+
+		return $claims;
+	}
+
+	private function bearer_token( IncomingRequest $request ) {
+		$authorization = $request->get_header( 'authorization' );
+		if ( preg_match( '/^Bearer\s+(.+)$/i', $authorization ?? '', $matches ) ) {
+			return trim( $matches[1] );
+		}
+		if ( preg_match( '/^Basic\s+(.+)$/i', $authorization ?? '', $matches ) ) {
+			$decoded = base64_decode( $matches[1] );
+			if ( 0 === strpos( $decoded, 't:' ) ) {
+				return substr( $decoded, 2 );
+			}
+		}
+
+		return null;
+	}
+
+	private function json_body( IncomingRequest $request ) {
+		$content_length = $request->get_header( 'content-length' );
+		$transfer_encoding = $request->get_header( 'transfer-encoding' );
+		if ( null === $content_length && null === $transfer_encoding ) {
+			return array();
+		}
+		if ( null !== $content_length && 0 === (int) $content_length ) {
+			return array();
+		}
+		$raw = $request->body_stream ? $request->body_stream->consume_all() : '';
+		if ( '' === $raw ) {
+			return array();
+		}
+		$decoded = json_decode( $raw, true );
+		if ( is_array( $decoded ) ) {
+			return $decoded;
+		}
+
+		$lines = array();
+		foreach ( preg_split( "/\r\n|\n|\r/", $raw ) as $line ) {
+			if ( '' === trim( $line ) ) {
+				continue;
+			}
+			$decoded_line = json_decode( $line, true );
+			if ( ! is_array( $decoded_line ) ) {
+				throw new ApiError( 'invalid json body', 400 );
+			}
+			$lines[] = $decoded_line;
+		}
+		if ( empty( $lines ) ) {
+			throw new ApiError( 'invalid json body', 400 );
+		}
+
+		return array( '_ndjson' => $lines );
+	}
+
+	private function stream_file( IncomingRequest $request, ResponseWriteStream $response, $repo, $path, $query, $headers_only ) {
+		$file          = $this->store->get_file( $repo, $path, $query );
+		$content       = $file['content'];
+		$content_start = 0;
+		$content_end   = strlen( $content ) - 1;
+		$status        = 200;
+		$range         = $request->get_header( 'range' );
+		if ( is_string( $range ) && preg_match( '/^bytes=(\d*)-(\d*)$/', $range, $matches ) ) {
+			$start = '' === $matches[1] ? null : (int) $matches[1];
+			$end   = '' === $matches[2] ? null : (int) $matches[2];
+			if ( null === $start && null !== $end ) {
+				$start = max( 0, strlen( $content ) - $end );
+				$end   = strlen( $content ) - 1;
+			}
+			if ( null !== $start ) {
+				$content_start = $start;
+				$content_end   = null === $end ? strlen( $content ) - 1 : min( $end, strlen( $content ) - 1 );
+				$status        = 206;
+			}
+		}
+		$body = 0 <= $content_end ? substr( $content, $content_start, $content_end - $content_start + 1 ) : '';
+
+		$response->send_http_code( $status );
+		$response->send_header( 'Accept-Ranges', 'bytes' );
+		$response->send_header( 'Content-Type', $file['contentType'] ?? 'application/octet-stream' );
+		$response->send_header( 'ETag', $file['etag'] );
+		$response->send_header( 'Last-Modified', $file['lastModified'] );
+		if ( 206 === $status ) {
+			$response->send_header( 'Content-Range', 'bytes ' . $content_start . '-' . $content_end . '/' . strlen( $content ) );
+		}
+		$response->send_header( 'Content-Length', strlen( $body ) );
+		if ( ! $headers_only ) {
+			$response->append_bytes( $body );
+		}
+		$response->close_writing();
+	}
+
+	private function request_base_url( IncomingRequest $request ) {
+		$parts  = parse_url( $request->url );
+		$scheme = $request->get_header( 'x-forwarded-proto' ) ?? $parts['scheme'] ?? 'http';
+		$host   = $request->get_header( 'x-forwarded-host' ) ?? $request->get_header( 'host' ) ?? $parts['host'] ?? 'localhost';
+
+		return rtrim( $scheme . '://' . $host, '/' );
+	}
+
+	private function validate_ref_update_policy( $claims, $ref_name, $old_oid, $new_oid, $repository ) {
+		$policies = $claims['refPolicies'] ?? $claims['ref_policies'] ?? array();
+		$policy   = $this->matching_ref_policy( $policies, $ref_name );
+		if ( null === $policy ) {
+			return null;
+		}
+		$ops = $policy['ops'] ?? array();
+		if ( in_array( 'no-push', $ops, true ) ) {
+			return 'ref policy rejected push';
+		}
+		if ( in_array( 'verify-sig', $ops, true ) ) {
+			return 'ref policy verify-sig is not supported';
+		}
+		if ( in_array( 'no-force-push', $ops, true ) && ! $this->is_fast_forward_update( $repository, $old_oid, $new_oid ) ) {
+			return 'ref policy rejected non-fast-forward update';
+		}
+
+		return null;
+	}
+
+	private function matching_ref_policy( $policies, $ref_name ) {
+		if ( ! is_array( $policies ) ) {
+			return null;
+		}
+		foreach ( $policies as $policy ) {
+			if ( ! is_array( $policy ) || ! isset( $policy['pattern'] ) ) {
+				continue;
+			}
+			$pattern = $this->normalize_ref_policy_pattern( $policy['pattern'] );
+			if ( '*' === $pattern || $pattern === $ref_name || ( '*' === substr( $pattern, -1 ) && 0 === strpos( $ref_name, substr( $pattern, 0, -1 ) ) ) ) {
+				return $policy;
+			}
+		}
+
+		return null;
+	}
+
+	private function normalize_ref_policy_pattern( $pattern ) {
+		$pattern = (string) $pattern;
+		if ( '*' === $pattern || 'HEAD' === $pattern || 0 === strpos( $pattern, 'refs/' ) ) {
+			return $pattern;
+		}
+
+		return 'refs/heads/' . $pattern;
+	}
+
+	private function is_fast_forward_update( $repository, $old_oid, $new_oid ) {
+		if ( $old_oid === $new_oid || \WordPress\Git\Model\Commit::is_null_hash( $old_oid ) ) {
+			return true;
+		}
+		if ( \WordPress\Git\Model\Commit::is_null_hash( $new_oid ) ) {
+			return false;
+		}
+		$ancestors = $repository->get_ancestors_hashes(
+			array(
+				'commit_hash' => $new_oid,
+				'on_missing'  => 'return-early',
+			)
+		);
+
+		return in_array( $old_oid, $ancestors, true );
+	}
+
+	private function json( ResponseWriteStream $response, $status, $payload ) {
+		$body = json_encode( $payload );
+		$response->send_http_code( $status );
+		$response->send_header( 'Content-Type', 'application/json' );
+		$response->send_header( 'Content-Length', strlen( $body ) );
+		$response->append_bytes( $body );
+		$response->close_writing();
+	}
+
+	private function is_git_request( $path ) {
+		return false !== strpos( $path, '.git/info/refs' ) ||
+			false !== strpos( $path, '.git/git-upload-pack' ) ||
+			false !== strpos( $path, '.git/git-receive-pack' );
+	}
+
+	private function repo_from_git_path( $path ) {
+		if ( preg_match( '#^/(.+)\.git(?:/|$)#', $path, $matches ) ) {
+			return rawurldecode( $matches[1] );
+		}
+
+		throw new ApiError( 'repository not found in git path', 404 );
+	}
+
+	private function git_service_path( $path ) {
+		return preg_replace( '#^/.+\.git#', '', $path, 1 );
+	}
+
+	private function split_repo_resource( $parts ) {
+		$resources = array(
+			'branches'        => true,
+			'merge'           => true,
+			'commits'         => true,
+			'commit'          => true,
+			'diff'            => true,
+			'diff-commit'     => true,
+			'commit-pack'     => true,
+			'reset-commits'   => true,
+			'restore-commit'  => true,
+			'files'           => true,
+			'file'            => true,
+			'head-file'       => true,
+			'list-files-metadata' => true,
+			'archive'         => true,
+			'grep'            => true,
+			'blame'           => true,
+			'tags'            => true,
+			'notes'           => true,
+			'notes-read'      => true,
+			'notes-write'     => true,
+			'notes-delete'    => true,
+			'credentials'     => true,
+			'git-credentials' => true,
+			'pull-upstream'   => true,
+			'unset-base-repo' => true,
+			'base'            => true,
+		);
+		$resource_index = null;
+		foreach ( $parts as $index => $part ) {
+			if ( isset( $resources[ $part ] ) ) {
+				$resource_index = $index;
+				break;
+			}
+		}
+		if ( null === $resource_index ) {
+			return array( rawurldecode( implode( '/', $parts ) ), array() );
+		}
+
+		return array(
+			rawurldecode( implode( '/', array_slice( $parts, 0, $resource_index ) ) ),
+			array_slice( $parts, $resource_index ),
+		);
+	}
+}

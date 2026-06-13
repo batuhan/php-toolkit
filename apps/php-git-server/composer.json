@@ -1,0 +1,31 @@
+{
+    "name": "wp-php-toolkit/php-git-server",
+    "description": "PHP 8.4 Git hosting app with MySQL admin and token provisioning.",
+    "type": "project",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": ">=8.4",
+        "ext-json": "*",
+        "ext-openssl": "*",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*",
+        "wp-php-toolkit/php-toolkit": "*"
+    },
+    "repositories": [
+        {
+			"type": "path",
+			"url": "../..",
+			"options": {
+				"symlink": true,
+				"reference": "none"
+			}
+		}
+	],
+    "autoload": {
+        "psr-4": {
+            "PhpGitServer\\": "src/"
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}

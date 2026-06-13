@@ -1,0 +1,15 @@
+{
+    "name": "wp-php-toolkit/stattic-git",
+    "description": "PHP 8.4 Git server primitives copied from Stattic for PHP Git Server-compatible hosting.",
+    "type": "library",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": ">=8.4",
+        "wp-php-toolkit/php-toolkit": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Stattic\\Git\\": "src/"
+        }
+    }
+}

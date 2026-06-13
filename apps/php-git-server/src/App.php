@@ -1,0 +1,510 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhpGitServer;
+
+use PhpGitServer\Auth\JwtIssuer;
+use PhpGitServer\Auth\RepoPattern;
+use PhpGitServer\Auth\TokenRepository;
+use PhpGitServer\Db\Database;
+use PhpGitServer\Repo\RepoService;
+use Throwable;
+use WordPress\ByteStream\MemoryPipe;
+use WordPress\PhpGitServer\HttpApiServer;
+use WordPress\PhpGitServer\RepositoryStore;
+use WordPress\HttpServer\IncomingRequest;
+use WordPress\HttpServer\Response\BufferingResponseWriter;
+
+final class App {
+	private TokenRepository $tokens;
+	private RepoService $repos;
+	private JwtIssuer $jwt;
+
+	public function __construct(
+		private readonly Config $config,
+		private readonly Database $db
+	) {
+		$this->tokens = new TokenRepository($db);
+		$this->jwt = new JwtIssuer($config);
+		$this->repos = new RepoService($config, $db, $this->jwt);
+	}
+
+	public function handle(): void {
+		$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+		$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+
+		try {
+			if ($this->isGitHttpPath($path)) {
+				$this->handleGitHttp($method);
+				return;
+			}
+			if ($path === '/health') {
+				$this->json(200, ['ok' => true]);
+				return;
+			}
+			if ($path === '/api/public-key') {
+				header('Content-Type: text/plain');
+				echo $this->jwt->publicKey();
+				return;
+			}
+			if ($path === '/api/repos' && $method === 'POST') {
+				$this->apiCreateRepo();
+				return;
+			}
+			if ($path === '/api/tokens/exchange' && $method === 'POST') {
+				$this->apiExchangeToken();
+				return;
+			}
+			if (str_starts_with($path, '/api/')) {
+				$this->handlePhpGitServerApi($method);
+				return;
+			}
+			if ($path === '/admin/login' && $method === 'POST') {
+				$this->login();
+				return;
+			}
+			if ($path === '/admin/logout') {
+				$_SESSION = [];
+				session_destroy();
+				$this->redirect('/admin');
+				return;
+			}
+			if (!str_starts_with($path, '/admin')) {
+				$this->json(404, ['error' => 'not_found']);
+				return;
+			}
+			if (!$this->adminLoggedIn()) {
+				$this->loginPage();
+				return;
+			}
+			if ($path === '/admin/tokens' && $method === 'POST') {
+				$this->adminCreateToken();
+				return;
+			}
+			if ($path === '/admin/tokens/revoke' && $method === 'POST') {
+				$this->tokens->revoke((int) ($_POST['id'] ?? 0));
+				$this->flash('Token revoked.');
+				$this->redirect('/admin');
+				return;
+			}
+			if ($path === '/admin/repos' && $method === 'POST') {
+				$this->adminCreateRepo();
+				return;
+			}
+			$this->adminDashboard();
+		} catch (Throwable $error) {
+			if ($this->isGitHttpPath($path)) {
+				$this->text(400, $error->getMessage());
+				return;
+			}
+			if (str_starts_with($path, '/api/')) {
+				$this->json(400, ['error' => $error->getMessage()]);
+				return;
+			}
+			http_response_code(400);
+			$this->page('Error', '<p class="error">' . $this->e($error->getMessage()) . '</p><p><a href="/admin">Back</a></p>');
+		}
+	}
+
+	private function handlePhpGitServerApi(string $method): void {
+		$rawBody = file_get_contents('php://input');
+		$request = new IncomingRequest($this->requestBaseUrl() . ($_SERVER['REQUEST_URI'] ?? '/'), [
+			'method' => $method,
+			'headers' => $this->requestHeaders(),
+		]);
+		$request->body_stream = new MemoryPipe(is_string($rawBody) ? $rawBody : '');
+		$server = new HttpApiServer(
+			new RepositoryStore($this->config->dataDir . '/repositories'),
+			[
+				'public_keys' => [$this->jwt->publicKey()],
+				'allow_unverified_tokens' => false,
+			]
+		);
+		$server->handle_request($request, new BufferingResponseWriter());
+	}
+
+	private function apiCreateRepo(): void {
+		$authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+		if (preg_match('/^Bearer\s+(.+)$/i', $authorization, $matches) && $this->tokens->authenticate(trim($matches[1])) === null) {
+			$this->handlePhpGitServerApi('POST');
+			return;
+		}
+		$token = $this->requireProvisioningToken(['repo:write']);
+		$body = $this->jsonBody();
+		$repo = (string) ($body['id'] ?? '');
+		if (!RepoPattern::matches($token['repo_pattern'], $repo)) {
+			$this->json(403, ['error' => 'repo_not_allowed_by_token_pattern']);
+			return;
+		}
+		$this->json(201, $this->repos->create($repo, (string) ($body['defaultBranch'] ?? 'main')));
+	}
+
+	private function handleGitHttp(string $method): void {
+		$rawBody = file_get_contents('php://input');
+		$originalUri = $_SERVER['REQUEST_URI'] ?? '/';
+		$path = parse_url($originalUri, PHP_URL_PATH) ?: '/';
+		$repo = $this->repoFromGitHttpPath($path);
+		$scope = $this->scopeForGitHttpRequest($method, $originalUri, is_string($rawBody) ? $rawBody : '');
+		$authorization = $this->authorizationForGitForward($repo, $scope);
+		$url = $this->requestBaseUrl() . $this->normalizeGitHttpUri($originalUri);
+		$request = new IncomingRequest($url, [
+			'method' => $method,
+			'headers' => $this->requestHeaders($authorization),
+		]);
+		$request->body_stream = new MemoryPipe(is_string($rawBody) ? $rawBody : '');
+		$server = new HttpApiServer(
+			new RepositoryStore($this->config->dataDir . '/repositories'),
+			[
+				'public_keys' => [$this->jwt->publicKey()],
+				'allow_unverified_tokens' => false,
+			]
+		);
+		$server->handle_request($request, new BufferingResponseWriter());
+	}
+
+	private function apiExchangeToken(): void {
+		$token = $this->requireProvisioningToken(['git:read']);
+		$body = $this->jsonBody();
+		$repo = (string) ($body['repo'] ?? $body['id'] ?? '');
+		RepoPattern::assertRepoId($repo);
+		if (!RepoPattern::matches($token['repo_pattern'], $repo)) {
+			$this->json(403, ['error' => 'repo_not_allowed_by_token_pattern']);
+			return;
+		}
+		$requestedScopes = $this->scopesFromInput($body['scopes'] ?? 'git:read,git:write');
+		$allowedScopes = $token['scopes'];
+		foreach ($requestedScopes as $scope) {
+			if (!in_array($scope, $allowedScopes, true)) {
+				$this->json(403, ['error' => 'scope_not_allowed_by_token']);
+				return;
+			}
+		}
+		$this->json(200, $this->repos->remoteFor($repo, $requestedScopes, (int) ($body['ttl'] ?? 3600), [
+			'refPolicies' => $body['refPolicies'] ?? $body['ref_policies'] ?? null,
+		]));
+	}
+
+	private function adminCreateToken(): void {
+		$scopes = $this->scopesFromInput((string) ($_POST['scopes'] ?? 'repo:write,git:read,git:write'));
+		$ttl = max(0, (int) ($_POST['ttl_hours'] ?? 24)) * 3600;
+		$created = $this->tokens->create(
+			trim((string) ($_POST['label'] ?? 'test token')),
+			trim((string) ($_POST['repo_pattern'] ?? 'test/*')),
+			$scopes,
+			$ttl > 0 ? $ttl : null
+		);
+		$prefix = substr(trim((string) ($_POST['repo_pattern'] ?? 'test/*')), 0, -1);
+		$remote = rtrim($this->config->publicBaseUrl, '/') . '/' . $prefix . 'repo-name';
+		$this->flash('Created key. Use username <code>auth</code>, password <code>' . $this->e($created['token']) . '</code>, and a remote like <code>' . $this->e($remote) . '</code>.');
+		$this->redirect('/admin');
+	}
+
+	private function adminCreateRepo(): void {
+		$created = $this->repos->create(
+			trim((string) ($_POST['repo_id'] ?? '')),
+			trim((string) ($_POST['default_branch'] ?? 'main'))
+		);
+		$this->flash('Created repo <code>' . $this->e($created['id']) . '</code>. Remote: <code>' . $this->e($created['authenticated_remote_url']) . '</code>');
+		$this->redirect('/admin');
+	}
+
+	private function requireProvisioningToken(array $requiredScopes): array {
+		$authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+		if (!preg_match('/^Bearer\s+(.+)$/i', $authorization, $matches)) {
+			$this->json(401, ['error' => 'missing_bearer_token']);
+			exit;
+		}
+		$token = $this->tokens->authenticate(trim($matches[1]));
+		if ($token === null) {
+			$this->json(401, ['error' => 'invalid_token']);
+			exit;
+		}
+		foreach ($requiredScopes as $scope) {
+			if (!in_array($scope, $token['scopes'], true)) {
+				$this->json(403, ['error' => 'insufficient_scope']);
+				exit;
+			}
+		}
+
+		return $token;
+	}
+
+	private function authorizationForGitForward(string $repo, string $requiredScope): ?string {
+		$headers = $this->requestHeaders();
+		$authorization = $headers['authorization'] ?? '';
+		if ($authorization === '') {
+			$this->challengeGitAuth('missing_auth');
+		}
+		if (!preg_match('/^Basic\s+(.+)$/i', $authorization, $matches)) {
+			return null;
+		}
+		$decoded = base64_decode($matches[1], true);
+		if (!is_string($decoded) || !str_contains($decoded, ':')) {
+			$this->challengeGitAuth('invalid_basic_auth');
+		}
+		[$username, $password] = explode(':', $decoded, 2);
+		if ($username !== 'auth') {
+			return null;
+		}
+		if ($password === '') {
+			$this->challengeGitAuth('missing_key');
+		}
+		$key = $this->tokens->authenticate($password);
+		if ($key === null) {
+			$this->challengeGitAuth('invalid_key');
+		}
+		if (!RepoPattern::matches($key['repo_pattern'], $repo)) {
+			$this->gitError(403, 'repo_not_allowed_by_key_pattern');
+		}
+		foreach ([$requiredScope] as $scope) {
+			if (!in_array($scope, $key['scopes'], true)) {
+				$this->gitError(403, 'insufficient_scope:' . $scope);
+			}
+		}
+		if (!$this->repos->exists($repo)) {
+			if (!in_array('repo:write', $key['scopes'], true)) {
+				$this->gitError(404, 'repository_not_found_and_key_cannot_create_repos');
+			}
+			$this->repos->ensure($repo);
+		}
+
+		$gitScopes = array_values(array_intersect($key['scopes'], ['git:read', 'git:write']));
+		$jwt = $this->jwt->repoToken($repo, $gitScopes, 3600);
+
+		return 'Basic ' . base64_encode('t:' . $jwt);
+	}
+
+	private function login(): void {
+		$password = (string) ($_POST['password'] ?? '');
+		$expected = $this->config->adminPassword;
+		$ok = str_starts_with($expected, '$2y$') || str_starts_with($expected, '$argon')
+			? password_verify($password, $expected)
+			: hash_equals($expected, $password);
+		if (!$ok) {
+			$this->flash('Invalid password.');
+			$this->redirect('/admin');
+			return;
+		}
+		$_SESSION['admin'] = true;
+		$this->redirect('/admin');
+	}
+
+	private function loginPage(): void {
+		$this->page('PHP Git Server Admin', '
+			<form method="post" action="/admin/login" class="panel">
+				<label>Password <input type="password" name="password" autofocus></label>
+				<button>Sign in</button>
+			</form>
+		');
+	}
+
+	private function adminDashboard(): void {
+		$tokens = $this->tokens->list();
+		$repos = $this->repos->list();
+		$tokenRows = '';
+		foreach ($tokens as $token) {
+			$tokenRows .= '<tr><td>' . $this->e((string) $token['label']) . '</td><td><code>' . $this->e((string) $token['repo_pattern']) . '</code></td><td>' . $this->e((string) $token['scopes_json']) . '</td><td>' . $this->e((string) ($token['expires_at'] ?? 'never')) . '</td><td>' . ($token['revoked_at'] ? 'revoked' : '<form method="post" action="/admin/tokens/revoke"><input type="hidden" name="id" value="' . (int) $token['id'] . '"><button>Revoke</button></form>') . '</td></tr>';
+		}
+		$repoRows = '';
+		foreach ($repos as $repo) {
+			$remote = $this->repos->remoteFor((string) $repo['id']);
+			$repoRows .= '<tr><td><code>' . $this->e((string) $repo['id']) . '</code></td><td>' . $this->e((string) $repo['default_branch']) . '</td><td><code>' . $this->e($remote['remote_url']) . '</code></td></tr>';
+		}
+
+		$this->page('PHP Git Server Admin', '
+			<div class="top"><strong>PHP Git Server Admin</strong><a href="/admin/logout">Sign out</a></div>
+			' . $this->flashHtml() . '
+			<section class="grid">
+				<form method="post" action="/admin/tokens" class="panel">
+					<h2>Create Git key</h2>
+					<label>Label <input name="label" value="local test"></label>
+					<label>Allowed repo pattern <input name="repo_pattern" value="test/*"></label>
+					<label>Scopes <input name="scopes" value="repo:write,git:read,git:write"></label>
+					<label>TTL hours <input name="ttl_hours" type="number" value="24"></label>
+					<button>Create key</button>
+				</form>
+				<form method="post" action="/admin/repos" class="panel">
+					<h2>Create repo</h2>
+					<label>Repo id <input name="repo_id" value="test/example"></label>
+					<label>Default branch <input name="default_branch" value="main"></label>
+					<button>Create repo</button>
+				</form>
+			</section>
+			<h2>Git keys</h2>
+			<table><thead><tr><th>Label</th><th>Pattern</th><th>Scopes</th><th>Expires</th><th></th></tr></thead><tbody>' . $tokenRows . '</tbody></table>
+			<h2>Repositories</h2>
+			<table><thead><tr><th>ID</th><th>Default branch</th><th>Remote</th></tr></thead><tbody>' . $repoRows . '</tbody></table>
+		');
+	}
+
+	private function adminLoggedIn(): bool {
+		return ($_SESSION['admin'] ?? false) === true;
+	}
+
+	private function jsonBody(): array {
+		$raw = file_get_contents('php://input');
+		$decoded = json_decode(is_string($raw) ? $raw : '', true);
+		if (!is_array($decoded)) {
+			throw new \InvalidArgumentException('invalid_json');
+		}
+
+		return $decoded;
+	}
+
+	private function requestHeaders(?string $authorization = null): array {
+		$headers = [];
+		foreach ($_SERVER as $key => $value) {
+			if (str_starts_with($key, 'HTTP_')) {
+				$name = strtolower(str_replace('_', '-', substr($key, 5)));
+				$headers[$name] = (string) $value;
+			}
+		}
+		if (isset($_SERVER['CONTENT_TYPE'])) {
+			$headers['content-type'] = (string) $_SERVER['CONTENT_TYPE'];
+		}
+		if (isset($_SERVER['CONTENT_LENGTH'])) {
+			$headers['content-length'] = (string) $_SERVER['CONTENT_LENGTH'];
+		}
+		if (!isset($headers['authorization']) && isset($_SERVER['PHP_AUTH_USER'])) {
+			$headers['authorization'] = 'Basic ' . base64_encode((string) $_SERVER['PHP_AUTH_USER'] . ':' . (string) ($_SERVER['PHP_AUTH_PW'] ?? ''));
+		}
+		if ($authorization !== null) {
+			$headers['authorization'] = $authorization;
+		}
+		if (!isset($headers['host']) && isset($_SERVER['HTTP_HOST'])) {
+			$headers['host'] = (string) $_SERVER['HTTP_HOST'];
+		}
+
+		return $headers;
+	}
+
+	private function requestBaseUrl(): string {
+		$scheme = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? (((($_SERVER['HTTPS'] ?? '') === 'on') ? 'https' : null) ?? parse_url($this->config->publicBaseUrl, PHP_URL_SCHEME) ?: 'http');
+		$host = $_SERVER['HTTP_X_FORWARDED_HOST'] ?? $_SERVER['HTTP_HOST'] ?? parse_url($this->config->publicBaseUrl, PHP_URL_HOST) ?: 'localhost';
+
+		return rtrim($scheme . '://' . $host, '/');
+	}
+
+	private function isGitHttpPath(string $path): bool {
+		return str_contains($path, '.git/') ||
+			(bool) preg_match('#^/(.+)/(info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path);
+	}
+
+	private function repoFromGitHttpPath(string $path): string {
+		if (preg_match('#^/(.+)\.git(?:/|$)#', $path, $matches)) {
+			return rawurldecode($matches[1]);
+		}
+		if (preg_match('#^/(.+)/(?:info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path, $matches)) {
+			return rawurldecode($matches[1]);
+		}
+
+		throw new \InvalidArgumentException('repository_not_found_in_git_path');
+	}
+
+	private function normalizeGitHttpUri(string $uri): string {
+		$path = parse_url($uri, PHP_URL_PATH) ?: '/';
+		$query = parse_url($uri, PHP_URL_QUERY);
+		if (preg_match('#^/(.+)\.git(?:/|$)#', $path)) {
+			return $uri;
+		}
+		if (!preg_match('#^/(.+)/(info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path, $matches)) {
+			return $uri;
+		}
+		$normalized = '/' . $matches[1] . '.git/' . $matches[2];
+
+		return $query === null || $query === '' ? $normalized : $normalized . '?' . $query;
+	}
+
+	private function scopeForGitHttpRequest(string $method, string $uri, string $rawBody): string {
+		$path = parse_url($uri, PHP_URL_PATH) ?: '/';
+		$query = [];
+		parse_str(parse_url($uri, PHP_URL_QUERY) ?: '', $query);
+		if (str_contains($path, 'git-receive-pack') || ($query['service'] ?? '') === 'git-receive-pack') {
+			return 'git:write';
+		}
+		if (str_contains($path, '/info/lfs/objects/batch')) {
+			$body = json_decode($rawBody, true);
+
+			return is_array($body) && ($body['operation'] ?? '') === 'upload' ? 'git:write' : 'git:read';
+		}
+		if ($method === 'PUT' || $method === 'POST' || $method === 'PATCH' || $method === 'DELETE') {
+			return 'git:write';
+		}
+
+		return 'git:read';
+	}
+
+	private function scopesFromInput(mixed $input): array {
+		$scopes = is_array($input) ? $input : preg_split('/\s*,\s*/', trim((string) $input));
+		$allowed = ['repo:write', 'org:read', 'git:read', 'git:write'];
+		$clean = [];
+		foreach ($scopes ?: [] as $scope) {
+			$scope = trim((string) $scope);
+			if ($scope === '') {
+				continue;
+			}
+			if (!in_array($scope, $allowed, true)) {
+				throw new \InvalidArgumentException('scope_invalid:' . $scope);
+			}
+			$clean[] = $scope;
+		}
+
+		return array_values(array_unique($clean));
+	}
+
+	private function json(int $status, array $payload): void {
+		http_response_code($status);
+		header('Content-Type: application/json');
+		echo json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+	}
+
+	private function text(int $status, string $body, array $headers = []): void {
+		http_response_code($status);
+		foreach ($headers as $name => $value) {
+			header($name . ': ' . $value);
+		}
+		header('Content-Type: text/plain; charset=utf-8');
+		echo $body . "\n";
+	}
+
+	private function challengeGitAuth(string $message): never {
+		$this->text(401, $message, ['WWW-Authenticate' => 'Basic realm="PHP Git Server"']);
+		exit;
+	}
+
+	private function gitError(int $status, string $message): never {
+		$this->text($status, $message);
+		exit;
+	}
+
+	private function page(string $title, string $body): void {
+		header('Content-Type: text/html; charset=utf-8');
+		echo '<!doctype html><html><head><meta charset="utf-8"><title>' . $this->e($title) . '</title><style>
+			body{font-family:system-ui,sans-serif;margin:32px;background:#f6f7f9;color:#20242a}
+			.top{display:flex;justify-content:space-between;margin-bottom:20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+			.panel{background:white;border:1px solid #d9dde3;border-radius:8px;padding:18px}label{display:block;margin:10px 0}input{width:100%;box-sizing:border-box;padding:9px;border:1px solid #b8c0cc;border-radius:6px}
+			button{padding:8px 12px;border:1px solid #1f5eff;background:#1f5eff;color:white;border-radius:6px}table{width:100%;border-collapse:collapse;background:white;margin:12px 0 28px}
+			th,td{text-align:left;border-bottom:1px solid #e1e5ea;padding:9px;vertical-align:top}code{word-break:break-all}.flash{background:#e8f5ec;border:1px solid #97d2a7;padding:12px;border-radius:6px}.error{background:#ffe8e8;padding:12px}
+		</style></head><body>' . $body . '</body></html>';
+	}
+
+	private function flash(string $message): void {
+		$_SESSION['flash'] = $message;
+	}
+
+	private function flashHtml(): string {
+		$message = $_SESSION['flash'] ?? null;
+		unset($_SESSION['flash']);
+
+		return $message ? '<p class="flash">' . $message . '</p>' : '';
+	}
+
+	private function redirect(string $to): void {
+		header('Location: ' . $to, true, 303);
+	}
+
+	private function e(string $value): string {
+		return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+	}
+}

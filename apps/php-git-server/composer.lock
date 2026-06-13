@@ -1,0 +1,153 @@
+{
+    "_readme": [
+        "This file locks the dependencies of your project to a known state",
+        "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
+        "This file is @generated automatically"
+    ],
+    "content-hash": "df905726976e4ea709f327defbbc2a1b",
+    "packages": [
+        {
+            "name": "wp-php-toolkit/php-toolkit",
+            "version": "dev-main",
+            "dist": {
+                "type": "path",
+                "url": "../.."
+            },
+            "require": {
+                "ext-json": "*",
+                "ext-mbstring": "*",
+                "php": ">=8.4"
+            },
+            "require-dev": {
+                "phpcompatibility/php-compatibility": "^9.3.5",
+                "phpstan/phpstan": "^1.0",
+                "phpunit/phpunit": "^9.5",
+                "slevomat/coding-standard": "^8.21.1",
+                "squizlabs/php_codesniffer": "^3.13.4",
+                "wp-coding-standards/wpcs": "^3.2.0",
+                "yoast/phpunit-polyfills": "2.0.0"
+            },
+            "type": "library",
+            "autoload": {
+                "exclude-from-classmap": [
+                    "**/Tests/",
+                    "**/bin/",
+                    "/Tests/"
+                ],
+                "classmap": [
+                    "components/BlockParser/",
+                    "components/Blueprints/",
+                    "components/Blueprints/vendor-patched/",
+                    "components/CLI/",
+                    "components/CORSProxy/",
+                    "components/DataLiberation/",
+                    "components/DataLiberation/vendor-patched/",
+                    "components/PhpGitServer/",
+                    "components/Filesystem/",
+                    "components/Git/",
+                    "components/HTML/./",
+                    "components/HttpClient/",
+                    "components/HttpServer/",
+                    "components/Markdown/",
+                    "components/Markdown/vendor-patched",
+                    "components/Merge/",
+                    "components/Merge/vendor-patched",
+                    "components/ByteStream/",
+                    "components/Polyfill/",
+                    "components/Svn/",
+                    "components/ToolkitCodingStandards/",
+                    "components/XML/",
+                    "components/Zip/"
+                ],
+                "files": [
+                    "components/CORSProxy/cors-proxy-functions.php",
+                    "components/DataLiberation/URL/functions.php",
+                    "components/Encoding/utf8.php",
+                    "components/Encoding/compat-utf8.php",
+                    "components/Encoding/utf8-encoder.php",
+                    "components/Filesystem/functions.php",
+                    "components/Zip/functions.php",
+                    "components/Polyfill/wordpress.php",
+                    "components/Polyfill/mbstring.php",
+                    "components/Polyfill/php-functions.php",
+                    "components/Git/functions.php",
+                    "components/Svn/functions.php"
+                ],
+                "psr-4": {
+                    "Stattic\\Git\\": "components/StatticGit/src/",
+                    "Rowbot\\": "components/DataLiberation/vendor-patched/",
+                    "Brick\\": "components/DataLiberation/vendor-patched/"
+                }
+            },
+            "archive": {
+                "exclude": [
+                    "/plugins",
+                    "/examples"
+                ]
+            },
+            "scripts": {
+                "build-php-toolkit-phar": [
+                    "bash bin/build-libraries-phar.sh"
+                ],
+                "build-blueprints-phar": [
+                    "box compile -c phar-blueprints.json"
+                ],
+                "regenerate-json-schema": [
+                    "node components/Blueprints/Versions/Version2/json-schema/regenerate-schema.ts"
+                ],
+                "test": [
+                    "phpunit -c phpunit.xml"
+                ],
+                "lint": [
+                    "phpcs -d memory_limit=1G ."
+                ],
+                "lint-fix": [
+                    "phpcbf -d memory_limit=1G ."
+                ]
+            },
+            "license": [
+                "GPL-2.0-or-later"
+            ],
+            "authors": [
+                {
+                    "name": "Adam Zielinski",
+                    "email": "adam@adamziel.com"
+                },
+                {
+                    "name": "WordPress Contributors"
+                }
+            ],
+            "description": "Standalone, dependency-free PHP libraries for WordPress and PHP projects — XML, ZIP, Git, HTTP, Markdown, Filesystem, and more. Browse runnable examples at https://wordpress.github.io/php-toolkit/",
+            "homepage": "https://wordpress.github.io/php-toolkit/",
+            "keywords": [
+                "components",
+                "php-toolkit",
+                "wordpress"
+            ],
+            "support": {
+                "issues": "https://github.com/WordPress/php-toolkit/issues",
+                "source": "https://github.com/WordPress/php-toolkit",
+                "docs": "https://wordpress.github.io/php-toolkit/"
+            },
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        }
+    ],
+    "packages-dev": [],
+    "aliases": [],
+    "minimum-stability": "dev",
+    "stability-flags": {},
+    "prefer-stable": true,
+    "prefer-lowest": false,
+    "platform": {
+        "php": ">=8.4",
+        "ext-json": "*",
+        "ext-openssl": "*",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*"
+    },
+    "platform-dev": {},
+    "plugin-api-version": "2.9.0"
+}

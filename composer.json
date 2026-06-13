@@ -24,7 +24,7 @@
 		}
 	],
 	"require": {
-		"php": ">=7.2",
+		"php": ">=8.4",
 		"ext-json": "*",
 		"ext-mbstring": "*"
 	},
@@ -51,6 +51,7 @@
 			"components/CORSProxy/",
 			"components/DataLiberation/",
 			"components/DataLiberation/vendor-patched/",
+			"components/PhpGitServer/",
 			"components/Filesystem/",
 			"components/Git/",
 			"components/HTML/./",
@@ -82,6 +83,7 @@
 			"components/Svn/functions.php"
 		],
 		"psr-4": {
+			"Stattic\\Git\\": "components/StatticGit/src/",
 			"Rowbot\\": "components/DataLiberation/vendor-patched/",
 			"Brick\\": "components/DataLiberation/vendor-patched/"
 		}
