@@ -130,7 +130,9 @@ class RemoteRepository {
 	}
 
 	public function get_commit( $ref, $options = array() ) {
-		return $this->client->request_repo( $this->id, 'GET', '/commits/' . rawurlencode( $ref ) . $this->query( $options ) );
+		$response = $this->client->request_repo( $this->id, 'GET', '/commit' . $this->query( array_merge( $options, array( 'sha' => $ref ) ) ) );
+
+		return $response['commit'] ?? $response;
 	}
 
 	public function get_commit_diff( $head, $base = null, $options = array() ) {

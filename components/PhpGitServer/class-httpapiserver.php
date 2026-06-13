@@ -338,7 +338,7 @@ class HttpApiServer {
 		$method = strtoupper( $request->method );
 		if ( 'GET' === $method && 'commit' === $resource ) {
 			$this->authenticate( $request, $repo, 'git:read' );
-			$this->json( $response, 200, $this->store->get_commit( $repo, $query['sha'] ?? $query['ref'] ?? $query['commitSha'] ?? $query['commit_sha'] ?? 'HEAD', $query ) );
+			$this->json( $response, 200, array( 'commit' => $this->store->get_commit( $repo, $query['sha'] ?? $query['ref'] ?? $query['commitSha'] ?? $query['commit_sha'] ?? 'HEAD', $query ) ) );
 			return;
 		}
 		if ( 'GET' === $method && 'diff' === $resource ) {

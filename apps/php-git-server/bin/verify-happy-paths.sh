@@ -831,8 +831,15 @@ grep -q 'hello ephemeral' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" -H "$auth_header")" == "200" ]]
 grep -q 'feature' "$tmp_root/response.txt"
 
-[[ "$(status_code "$base_url/api/repos/$api_repo_id/commit?ref=$commit_sha" -H "$auth_header")" == "200" ]]
-grep -q "$commit_sha" "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commit?sha=$commit_sha" -H "$auth_header")" == "200" ]]
+[[ "$(json_value commit.sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(json_value commit.commit_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(json_value commit.author_name < "$tmp_root/response.txt")" == "Codex" ]]
+[[ "$(json_value commit.author_email < "$tmp_root/response.txt")" == "codex@example.test" ]]
+[[ -n "$(json_value commit.date < "$tmp_root/response.txt")" ]]
+[[ "$(json_value commit.signature < "$tmp_root/response.txt")" == "" ]]
+json_value commit.payload < "$tmp_root/response.txt" | grep -q 'author Codex <codex@example.test>'
+[[ "$(json_has_field sha < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/diff?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 [[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
@@ -1127,6 +1134,10 @@ $path_commits = $repo->list_commits( array( 'path' => 'docs/filter-a.txt' ) );
 $path_commit_shas = array_column( $path_commits['commits'] ?? array(), 'sha' );
 $assert( in_array( getenv( 'PHP_GIT_SERVER_SDK_PATH_COMMIT' ), $path_commit_shas, true ), 'SDK path-filtered history omitted the matching commit' );
 $assert( ! in_array( getenv( 'PHP_GIT_SERVER_SDK_BASE_COMMIT' ), $path_commit_shas, true ), 'SDK path-filtered history included an unrelated commit' );
+$commit = $repo->get_commit( getenv( 'PHP_GIT_SERVER_SDK_BASE_COMMIT' ) );
+$assert( ( $commit['sha'] ?? '' ) === getenv( 'PHP_GIT_SERVER_SDK_BASE_COMMIT' ), 'SDK get_commit returned the wrong SHA' );
+$assert( ( $commit['author_name'] ?? '' ) === 'Codex', 'SDK get_commit omitted author metadata' );
+$assert( str_contains( $commit['payload'] ?? '', 'author Codex <codex@example.test>' ), 'SDK get_commit omitted commit payload' );
 $blame = $repo->get_blame( array( 'path' => 'docs/blame.txt', 'range' => '2,+1' ) );
 $assert( ( $blame['lines'][0]['author_name'] ?? '' ) === 'Beta Author', 'SDK blame did not return historical author' );
 $archive = $repo->get_archive_stream( array( 'include_globs' => array( 'docs/**' ) ) );

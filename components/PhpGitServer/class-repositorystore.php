@@ -1930,14 +1930,24 @@ class RepositoryStore {
 
 	private function commit_record( GitRepository $repo, $sha ) {
 		$commit = $repo->read_object( $sha )->as_commit();
+		$author = $this->parse_signature_identity( $commit->author );
+		$committer = $this->parse_signature_identity( $commit->committer );
 
 		return array(
-			'sha'       => $sha,
-			'message'   => $commit->message,
-			'author'    => $commit->author,
-			'committer' => $commit->committer,
-			'parents'   => $commit->parents,
-			'tree'      => $commit->tree,
+			'sha'             => $sha,
+			'commit_sha'      => $sha,
+			'date'            => $this->format_git_time( $commit->author_date ),
+			'message'         => $commit->message,
+			'author_name'     => $author['name'],
+			'author_email'    => $author['email'],
+			'committer_name'  => $committer['name'],
+			'committer_email' => $committer['email'],
+			'payload'         => $commit->get_commit_string(),
+			'signature'       => $commit->gpgsig ?? '',
+			'author'          => $commit->author,
+			'committer'       => $commit->committer,
+			'parents'         => $commit->parents,
+			'tree'            => $commit->tree,
 		);
 	}
 
