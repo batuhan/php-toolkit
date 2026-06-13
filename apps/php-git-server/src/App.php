@@ -66,22 +66,30 @@ final class App {
 				return;
 			}
 			$this->sendAdminHeaders();
+			if ($path === '/admin/logout' && $method !== 'POST') {
+				$this->text(405, 'method_not_allowed');
+				return;
+			}
 			if ($path === '/admin/login' && $method === 'POST') {
 				$this->requireAdminCsrf();
 				$this->login();
 				return;
 			}
-			if ($path === '/admin/logout' && $method !== 'POST') {
-				$this->text(405, 'method_not_allowed');
+			if (!$this->isAllowedAdminRoute($path, $method)) {
+				$this->text(404, 'admin_not_found');
+				return;
+			}
+			if (!$this->adminLoggedIn()) {
+				if ($path !== '/admin') {
+					$this->text(404, 'admin_not_found');
+					return;
+				}
+				$this->loginPage();
 				return;
 			}
 			if ($path === '/admin/logout') {
 				$this->requireAdminCsrf();
 				$this->logout();
-				return;
-			}
-			if (!$this->adminLoggedIn()) {
-				$this->loginPage();
 				return;
 			}
 			if ($path === '/admin/tokens' && $method === 'POST') {
@@ -99,6 +107,10 @@ final class App {
 			if ($path === '/admin/repos' && $method === 'POST') {
 				$this->requireAdminCsrf();
 				$this->adminCreateRepo();
+				return;
+			}
+			if ($path !== '/admin' || $method !== 'GET') {
+				$this->text(404, 'admin_not_found');
 				return;
 			}
 			$this->adminDashboard();
@@ -401,8 +413,22 @@ final class App {
 		return $path === '/admin' || str_starts_with($path, '/admin/');
 	}
 
+	private function isAllowedAdminRoute(string $path, string $method): bool {
+		return match ($path) {
+			'/admin' => $method === 'GET',
+			'/admin/login',
+			'/admin/logout',
+			'/admin/tokens',
+			'/admin/tokens/revoke',
+			'/admin/repos' => $method === 'POST',
+			default => false,
+		};
+	}
+
 	private function sendAdminHeaders(): void {
 		header('Cache-Control: no-store');
+		header("Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; style-src 'unsafe-inline'");
+		header('Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), usb=()');
 		header('Referrer-Policy: no-referrer');
 		header('X-Content-Type-Options: nosniff');
 		header('X-Frame-Options: DENY');

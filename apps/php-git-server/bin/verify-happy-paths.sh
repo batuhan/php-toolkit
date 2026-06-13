@@ -335,7 +335,11 @@ grep -qi 'Set-Cookie: PHPGITADMINSESSID=.*Path=/admin' "$admin_headers"
 grep -qi 'HttpOnly' "$admin_headers"
 grep -qi 'SameSite=Lax' "$admin_headers"
 grep -qi 'X-Frame-Options: DENY' "$admin_headers"
+grep -qi "^Content-Security-Policy: default-src 'none'" "$admin_headers"
+grep -qi '^Permissions-Policy: .*camera=()' "$admin_headers"
 admin_csrf="$(html_attr_value _csrf < "$tmp_root/response.txt")"
+[[ "$(status_code "$base_url/admin/login")" == "404" ]]
+grep -q 'admin_not_found' "$tmp_root/response.txt"
 : > "$admin_headers"
 [[ "$(curl -sS -D "$admin_headers" -o "$tmp_root/admin-forwarded.txt" -w '%{http_code}' -H 'X-Forwarded-Proto: https' "$base_url/admin")" == "200" ]]
 grep -qi 'Set-Cookie: PHPGITADMINSESSID=.*Secure' "$admin_headers"
@@ -347,6 +351,16 @@ grep -qi 'Location: /admin' "$admin_headers"
 [[ "$(curl -sS -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin")" == "200" ]]
 grep -q 'Create Git key' "$tmp_root/response.txt"
 admin_csrf="$(html_attr_value _csrf < "$tmp_root/response.txt")"
+: > "$admin_headers"
+[[ "$(curl -sS -D "$admin_headers" -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin/unknown")" == "404" ]]
+grep -q 'admin_not_found' "$tmp_root/response.txt"
+grep -qi "^Content-Security-Policy: default-src 'none'" "$admin_headers"
+if grep -q 'Create Git key' "$tmp_root/response.txt"; then
+	echo "unknown admin route rendered dashboard" >&2
+	exit 1
+fi
+[[ "$(status_code "$base_url/admin/tokens" -b "$admin_cookie")" == "404" ]]
+grep -q 'admin_not_found' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/admin/tokens" -b "$admin_cookie" -c "$admin_cookie" -X POST -d 'label=blocked&repo_pattern=e2e/*&scopes=git:read&ttl_hours=1')" == "400" ]]
 grep -q 'admin_csrf_invalid' "$tmp_root/response.txt"
 [[ "$(curl -sS -D "$admin_headers" -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin/tokens" -X POST --data-urlencode "_csrf=$admin_csrf" --data-urlencode 'label=admin verifier' --data-urlencode 'repo_pattern=e2e/*' --data-urlencode 'scopes=git:read' --data-urlencode 'ttl_hours=1')" == "303" ]]
