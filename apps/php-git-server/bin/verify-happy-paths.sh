@@ -240,9 +240,25 @@ grep -q "\"import_remote_url\"" "$tmp_root/response.txt"
 auth_header="Authorization: Bearer $jwt"
 [[ "$(status_code "$base_url/api/repos?q=$api_repo_id" -H "$auth_header")" == "200" ]]
 [[ "$(json_value repos.0.id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value repos.0.repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value repos.0.url < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value repos.0.default_branch < "$tmp_root/response.txt")" == "main" ]]
+[[ -n "$(json_value repos.0.created_at < "$tmp_root/response.txt")" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
 [[ "$(json_value id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value url < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value default_branch < "$tmp_root/response.txt")" == "main" ]]
+[[ -n "$(json_value created_at < "$tmp_root/response.txt")" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id" \
+	-X PATCH \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"default_branch":"main"}')" == "200" ]]
+[[ "$(json_value id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value url < "$tmp_root/response.txt")" == "$api_repo_id" ]]
+[[ "$(json_value default_branch < "$tmp_root/response.txt")" == "main" ]]
 
 [[ "$(status_code "$base_url/api/repos" \
 	-X POST \
@@ -825,8 +841,9 @@ $promoted = $repo->promote_ephemeral_branch( 'sdk-scratch', 'sdk-promoted' );
 $assert( ( $promoted['targetBranch'] ?? $promoted['target_branch'] ?? '' ) === 'sdk-promoted', 'SDK ephemeral promotion returned wrong target' );
 $assert( ( $repo->get_file( 'docs/sdk-ephemeral.txt', array( 'ref' => 'sdk-promoted' ) )['content'] ?? '' ) === 'hello sdk ephemeral', 'SDK promoted file read failed' );
 
-$updated = $repo->update( array( 'defaultBranch' => 'main' ) );
-$assert( ( $updated['defaultBranch'] ?? '' ) === 'main', 'SDK repo update failed' );
+$updated = $repo->update( array( 'default_branch' => 'main' ) );
+$assert( ( $updated['default_branch'] ?? $updated['defaultBranch'] ?? '' ) === 'main', 'SDK repo update failed' );
+$assert( ( $updated['url'] ?? '' ) === getenv( 'PHP_GIT_SERVER_SDK_REPO' ), 'SDK repo update did not expose repository URL' );
 $fork = $client->find_one( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_FORK' ) ) );
 $pulled = $fork->pull_upstream( array( 'ref' => 'main' ) );
 $assert( ( $pulled['status'] ?? '' ) === 'synced', 'SDK pull_upstream failed' );

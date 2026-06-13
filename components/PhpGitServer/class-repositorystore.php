@@ -58,9 +58,7 @@ class RepositoryStore {
 	}
 
 	public function get_repo( $id ) {
-		if ( ! file_exists( $this->repo_path( $id ) . '/metadata.json' ) ) {
-			throw new ApiError( 'repository not found', 404 );
-		}
+		$this->read_metadata( $id );
 
 		return new GitRepository( LocalFilesystem::create( $this->repo_path( $id ) . '/git' ) );
 	}
@@ -70,16 +68,21 @@ class RepositoryStore {
 
 		return array(
 			'id'            => $metadata['id'],
+			'repo_id'       => $metadata['id'],
+			'url'           => $metadata['id'],
 			'defaultBranch' => $metadata['default_branch'],
 			'default_branch' => $metadata['default_branch'],
 			'baseRepo'      => $this->public_base_repo( $metadata['base_repo'] ?? null ),
+			'base_repo'     => $this->public_base_repo( $metadata['base_repo'] ?? null ),
 			'webhooks'      => $this->public_webhooks( $metadata['webhooks'] ?? array() ),
 			'webhookDeliveries' => $metadata['webhook_deliveries'] ?? array(),
 			'webhookRetries' => $this->public_webhook_retries( $metadata['webhook_retries'] ?? array() ),
 			'importArchival' => $metadata['import_archival'] ?? null,
 			'upstreamPush'   => $metadata['upstream_push'] ?? null,
 			'createdAt'      => $metadata['created_at'] ?? null,
+			'created_at'     => $metadata['created_at'] ?? null,
 			'updatedAt'      => $metadata['updated_at'] ?? null,
+			'updated_at'     => $metadata['updated_at'] ?? null,
 		);
 	}
 
@@ -87,6 +90,9 @@ class RepositoryStore {
 		$metadata = $this->read_metadata( $id );
 		if ( isset( $updates['defaultBranch'] ) ) {
 			$metadata['default_branch'] = $updates['defaultBranch'];
+		}
+		if ( isset( $updates['default_branch'] ) ) {
+			$metadata['default_branch'] = $updates['default_branch'];
 		}
 		if ( array_key_exists( 'baseRepo', $updates ) ) {
 			$metadata['base_repo'] = $updates['baseRepo'];
@@ -123,7 +129,7 @@ class RepositoryStore {
 	}
 
 	public function list_repos( $options = array() ) {
-		$q      = strtolower( $options['q'] ?? '' );
+		$q      = strtolower( trim( (string) ( $options['q'] ?? '' ) ) );
 		$limit  = min( 100, max( 1, (int) ( $options['limit'] ?? 20 ) ) );
 		$cursor = (int) ( $options['cursor'] ?? 0 );
 		$ids    = array();
