@@ -1894,7 +1894,15 @@ grep -q 'hello diff' "$tmp_root/response.txt"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
-	-d '{"include_globs":["docs/**"],"archive":{"prefix":"snapshot/"}}')" == "200" ]]
+	-d '{"include_globs":["docs/**"],"archive":{"prefix":"snapshot/"}}')" == "400" ]]
+[[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "archive ref is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/archive" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"ref\":\"$diff_commit_sha\",\"include_globs\":[\"docs/**\"],\"archive\":{\"prefix\":\"snapshot/\"}}")" == "200" ]]
 tar -tzf "$tmp_root/response.txt" | grep -q 'snapshot/docs/diffed.txt'
 
 archive_headers="$tmp_root/archive-headers.txt"

@@ -474,6 +474,9 @@ class HttpApiServer {
 		}
 		if ( 'archive' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
 			$options = array_merge( $query, $body );
+			if ( 'POST' === $method && ( ! isset( $options['ref'] ) || ! is_string( $options['ref'] ) || '' === trim( $options['ref'] ) ) ) {
+				throw new ApiError( 'archive ref is required', 400 );
+			}
 			$archive = $this->store->archive( $repo, $options );
 			$response->send_http_code( 200 );
 			$response->send_header( 'Content-Type', 'application/gzip' );
