@@ -135,11 +135,21 @@ final class App {
 
 	private function apiCreateRepo(): void {
 		$authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-		if (preg_match('/^Bearer\s+(.+)$/i', $authorization, $matches) && $this->tokens->authenticate(trim($matches[1])) === null) {
-			$this->handlePhpGitServerApi('POST');
-			return;
+		$token = null;
+		if (preg_match('/^Bearer\s+(.+)$/i', $authorization, $matches)) {
+			$bearer = trim($matches[1]);
+			$provisioningToken = $this->tokens->authenticate($bearer);
+			if ($provisioningToken === null && str_starts_with($bearer, 'csrt_')) {
+				$this->json(401, ['error' => 'invalid_token']);
+				return;
+			}
+			if ($provisioningToken === null) {
+				$this->handlePhpGitServerApi('POST');
+				return;
+			}
+			$token = $provisioningToken;
 		}
-		$token = $this->requireProvisioningToken(['repo:write']);
+		$token ??= $this->requireProvisioningToken(['repo:write']);
 		$body = $this->jsonBody();
 		$repo = (string) ($body['id'] ?? '');
 		if (!RepoPattern::matches($token['repo_pattern'], $repo)) {

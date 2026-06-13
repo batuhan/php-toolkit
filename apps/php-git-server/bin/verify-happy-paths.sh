@@ -425,6 +425,41 @@ key="$(
 	'
 )"
 
+read -r revoked_key revoked_key_id revoked_key_hash < <(
+	dc exec -T app php -r '
+		require "vendor/autoload.php";
+		$config = PhpGitServer\Config::fromEnvironment();
+		$db = new PhpGitServer\Db\Database($config);
+		$db->migrate();
+		$tokens = new PhpGitServer\Auth\TokenRepository($db);
+		$created = $tokens->create("revoked verifier", "e2e/revoked-*", ["repo:write", "git:read"], 3600);
+		$record = $created["record"];
+		$tokens->revoke((int) $record["id"]);
+		echo $created["token"], " ", $record["id"], " ", $record["token_hash"], PHP_EOL;
+	'
+)
+[[ "$revoked_key" == csrt_* ]]
+[[ "$revoked_key_hash" =~ ^[0-9a-f]{64}$ ]]
+[[ "$revoked_key_hash" == "$(printf '%s' "$revoked_key" | sha256sum | awk '{print $1}')" ]]
+[[ "$revoked_key_hash" != "$revoked_key" ]]
+dc exec -T -e PHP_GIT_SERVER_TOKEN_ID="$revoked_key_id" -e PHP_GIT_SERVER_TOKEN="$revoked_key" app php -r '
+	require "vendor/autoload.php";
+	$config = PhpGitServer\Config::fromEnvironment();
+	$db = new PhpGitServer\Db\Database($config);
+	$stmt = $db->pdo()->prepare("SELECT token_hash, revoked_at FROM provisioning_tokens WHERE id = ?");
+	$stmt->execute([(int) getenv("PHP_GIT_SERVER_TOKEN_ID")]);
+	$row = $stmt->fetch();
+	if (!is_array($row) || $row["token_hash"] === getenv("PHP_GIT_SERVER_TOKEN") || $row["revoked_at"] === null) {
+		exit(1);
+	}
+'
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $revoked_key" \
+	-H 'Content-Type: application/json' \
+	-d '{"id":"e2e/revoked-should-not-create"}')" == "401" ]]
+[[ "$(json_value error < "$tmp_root/response.txt")" == "invalid_token" ]]
+
 [[ "$(status_code "$base_url/$repo_id/info/refs?service=git-upload-pack")" == "401" ]]
 grep -q 'missing_auth' "$tmp_root/response.txt"
 
