@@ -181,7 +181,7 @@ class HttpApiServer {
 			$name = $body['name'] ?? $body['branch'] ?? $body['targetBranch'] ?? $body['target_branch'] ?? null;
 			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? $body['ephemeral'] ?? false );
 			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $name, $target_ephemeral ), null, null );
-			$this->json( $response, 201, $this->store->create_branch( $repo, $name, $body['from'] ?? $body['fromRef'] ?? $body['baseRef'] ?? $body['base_ref'] ?? null, $body ) );
+			$this->json( $response, 200, $this->store->create_branch( $repo, $name, $body['from'] ?? $body['fromRef'] ?? $body['baseRef'] ?? $body['base_ref'] ?? null, $body ) );
 			return;
 		}
 		if ( 'DELETE' === $method && empty( $parts ) ) {

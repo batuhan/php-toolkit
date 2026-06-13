@@ -171,6 +171,7 @@ class RepositoryStore {
 	}
 
 	public function list_branches( $id, $options = array() ) {
+		$metadata = $this->read_metadata( $id );
 		$repo     = $this->get_repo( $id );
 		$ephemeral = $this->bool_option( $options, 'ephemeral' ) || $this->bool_option( $options, 'target_is_ephemeral' ) || $this->bool_option( $options, 'targetIsEphemeral' );
 		$prefix   = $ephemeral ? 'refs/ephemeral/heads/' : 'refs/heads/';
@@ -180,10 +181,14 @@ class RepositoryStore {
 			if ( 0 !== strpos( $ref, $prefix ) ) {
 				continue;
 			}
+			$name       = substr( $ref, strlen( $prefix ) );
 			$branches[] = array(
 				'name' => substr( $ref, strlen( $prefix ) ),
 				'sha'  => $sha,
+				'head_sha' => $sha,
 				'ref'  => $ephemeral ? 'refs/heads/' . substr( $ref, strlen( $prefix ) ) : $ref,
+				'cursor' => 'b_' . substr( sha1( $name . "\n" . $sha ), 0, 12 ),
+				'created_at' => $metadata['created_at'] ?? null,
 				'target_is_ephemeral' => $ephemeral,
 			);
 		}
@@ -206,6 +211,8 @@ class RepositoryStore {
 		return array(
 			'name'                => $name,
 			'sha'                 => $sha,
+			'commit_sha'          => $sha,
+			'message'             => 'branch created',
 			'ref'                 => 'refs/heads/' . $name,
 			'target_branch'       => $name,
 			'target_is_ephemeral' => $target_ephemeral,
@@ -220,7 +227,14 @@ class RepositoryStore {
 		}
 		$this->get_repo( $id )->delete_branch( $this->branch_ref( $name, $ephemeral ) );
 
-		return array( 'deleted' => true, 'target_branch' => $name, 'target_is_ephemeral' => $ephemeral );
+		return array(
+			'deleted'             => true,
+			'name'                => $name,
+			'ephemeral'           => $ephemeral,
+			'message'             => 'branch deleted',
+			'target_branch'       => $name,
+			'target_is_ephemeral' => $ephemeral,
+		);
 	}
 
 	public function create_commit_from_files( $id, $options ) {

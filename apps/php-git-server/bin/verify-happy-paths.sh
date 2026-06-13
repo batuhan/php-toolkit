@@ -543,8 +543,27 @@ grep -q 'hello api' "$tmp_root/response.txt"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
-	-d '{"targetBranch":"feature","baseRef":"main"}')" == "201" ]]
-grep -q '"name":"feature"' "$tmp_root/response.txt"
+	-d '{"target_branch":"feature","base_ref":"main"}')" == "200" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "branch created" ]]
+[[ "$(json_value target_branch < "$tmp_root/response.txt")" == "feature" ]]
+[[ "$(json_value target_is_ephemeral < "$tmp_root/response.txt")" == "false" ]]
+feature_branch_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
+[[ "$feature_branch_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"target_branch":"delete-me","base_ref":"main"}')" == "200" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "branch created" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" \
+	-X DELETE \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"name":"delete-me","ephemeral":false}')" == "200" ]]
+[[ "$(json_value name < "$tmp_root/response.txt")" == "delete-me" ]]
+[[ "$(json_value ephemeral < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "branch deleted" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
 	-X POST \
@@ -559,12 +578,18 @@ grep -q 'hello ephemeral' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches?ephemeral=true" -H "$auth_header")" == "200" ]]
 grep -q 'scratch' "$tmp_root/response.txt"
+[[ "$(json_value branches.0.head_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ -n "$(json_value branches.0.cursor < "$tmp_root/response.txt")" ]]
+[[ -n "$(json_value branches.0.created_at < "$tmp_root/response.txt")" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" -H "$auth_header")" == "200" ]]
 if grep -q 'scratch' "$tmp_root/response.txt"; then
 	echo "REST ephemeral branch leaked into default branch list" >&2
 	exit 1
 fi
+[[ "$(json_value branches.0.head_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ -n "$(json_value branches.0.cursor < "$tmp_root/response.txt")" ]]
+[[ -n "$(json_value branches.0.created_at < "$tmp_root/response.txt")" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/promote-ephemeral-branch" \
 	-X POST \
