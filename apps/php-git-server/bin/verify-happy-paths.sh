@@ -495,6 +495,16 @@ grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 grep -qi '^LFS-Authenticate: Basic realm="Git LFS"' "$git_headers"
 [[ "$(json_value message < "$tmp_root/response.txt")" == "invalid_key" ]]
 
+[[ "$(status_code "$base_url/$repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u "git:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{"operation":"download","objects":[]}' )" == "401" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+grep -qi '^LFS-Authenticate: Basic realm="Git LFS"' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "missing token" ]]
+
 [[ "$(status_code "$base_url/not-allowed/repo/info/refs?service=git-upload-pack" -u "auth:$key")" == "403" ]]
 grep -q 'repo_not_allowed_by_key_pattern' "$tmp_root/response.txt"
 

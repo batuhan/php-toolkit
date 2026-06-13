@@ -1044,17 +1044,24 @@ class HttpApiServer {
 		$response->close_writing();
 	}
 
-	private function lfs_json( ResponseWriteStream $response, $status, $payload ) {
+	private function lfs_json( ResponseWriteStream $response, $status, $payload, $headers = array() ) {
 		$body = json_encode( $payload );
 		$response->send_http_code( $status );
 		$response->send_header( 'Content-Type', 'application/vnd.git-lfs+json' );
+		foreach ( $headers as $name => $value ) {
+			$response->send_header( $name, $value );
+		}
 		$response->send_header( 'Content-Length', strlen( $body ) );
 		$response->append_bytes( $body );
 		$response->close_writing();
 	}
 
 	private function lfs_error( ResponseWriteStream $response, $status, $message ) {
-		$this->lfs_json( $response, $status, array( 'message' => $message ) );
+		$headers = array();
+		if ( 401 === (int) $status ) {
+			$headers['LFS-Authenticate'] = 'Basic realm="Git LFS"';
+		}
+		$this->lfs_json( $response, $status, array( 'message' => $message ), $headers );
 	}
 
 	private function problem( ResponseWriteStream $response, $status, $detail, $instance = null, $extra = array() ) {
