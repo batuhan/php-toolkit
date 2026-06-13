@@ -141,6 +141,12 @@ jwt_create_token="$(
 [[ "$(json_value message < "$tmp_root/response.txt")" == "repository created" ]]
 [[ "$(status_code "$base_url/api/repos/$jwt_create_repo_id" -H "Authorization: Bearer $jwt_create_token")" == "200" ]]
 [[ "$(json_value defaultBranch < "$tmp_root/response.txt")" == "trunk" ]]
+[[ "$(status_code "$base_url/api/repos/$jwt_create_repo_id" -X DELETE -H "Authorization: Bearer $jwt_create_token")" == "200" ]]
+[[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$jwt_create_repo_id" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "Repository $jwt_create_repo_id deletion initiated. Physical storage cleanup will complete asynchronously." ]]
+[[ "$(status_code "$base_url/api/repos/$jwt_create_repo_id" -H "Authorization: Bearer $jwt_create_token")" == "404" ]]
+[[ "$(status_code "$base_url/api/repos/$jwt_create_repo_id" -X DELETE -H "Authorization: Bearer $jwt_create_token")" == "409" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "repository already deleted" ]]
 
 key="$(
 	dc exec -T app php -r '
@@ -357,6 +363,8 @@ done
 [[ "$git_forwarded" == "1" ]]
 [[ "$(status_code "$base_url/api/repos/$mirror_repo_id" -H "$mirror_auth_header")" == "200" ]]
 [[ "$(json_value upstreamPush.status < "$tmp_root/response.txt")" == "pushed" ]]
+[[ "$(status_code "$base_url/api/repos/$mirror_repo_id/base" -X DELETE -H "$mirror_auth_header")" == "200" ]]
+[[ "$(json_value message < "$tmp_root/response.txt")" == "repository detached" ]]
 
 [[ "$(status_code "$base_url/api/repos" \
 	-X POST \

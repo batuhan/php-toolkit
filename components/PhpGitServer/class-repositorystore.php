@@ -108,12 +108,18 @@ class RepositoryStore {
 	}
 
 	public function delete_repo( $id ) {
-		$metadata            = $this->read_metadata( $id );
+		$metadata = $this->read_metadata( $id, true );
+		if ( $metadata['deleted'] ?? false ) {
+			throw new ApiError( 'repository already deleted', 409 );
+		}
 		$metadata['deleted'] = true;
 		$metadata['updated_at'] = gmdate( 'c' );
 		$this->write_metadata( $id, $metadata );
 
-		return array( 'deleted' => true );
+		return array(
+			'repo_id' => $id,
+			'message' => 'Repository ' . $id . ' deletion initiated. Physical storage cleanup will complete asynchronously.',
+		);
 	}
 
 	public function list_repos( $options = array() ) {
@@ -2141,13 +2147,18 @@ class RepositoryStore {
 		);
 	}
 
-	private function read_metadata( $id ) {
+	private function read_metadata( $id, $allow_deleted = false ) {
 		$path = $this->repo_path( $id ) . '/metadata.json';
 		if ( ! file_exists( $path ) ) {
 			throw new ApiError( 'repository not found', 404 );
 		}
 
-		return json_decode( file_get_contents( $path ), true );
+		$metadata = json_decode( file_get_contents( $path ), true );
+		if ( ! $allow_deleted && ( $metadata['deleted'] ?? false ) ) {
+			throw new ApiError( 'repository not found', 404 );
+		}
+
+		return $metadata;
 	}
 
 	private function write_metadata( $id, $metadata ) {

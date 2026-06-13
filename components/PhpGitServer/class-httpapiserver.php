@@ -153,7 +153,11 @@ class HttpApiServer {
 		}
 		if ( 'unset-base-repo' === $resource || 'base' === $resource ) {
 			$this->authenticate( $request, $repo, 'repo:write' );
-			$this->json( $response, 200, $this->store->unset_base_repo( $repo ) );
+			if ( 'base' === $resource && 'DELETE' !== $method ) {
+				throw new ApiError( 'not found', 404 );
+			}
+			$this->store->unset_base_repo( $repo );
+			$this->json( $response, 200, array( 'message' => 'repository detached' ) );
 			return;
 		}
 
