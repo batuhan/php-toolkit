@@ -1546,6 +1546,22 @@ grep -qi "x-last-commit-sha: $commit_sha" "$tmp_root/response.txt"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
+	-d '{"query":{"pattern":"hello"}}')" == "400" ]]
+[[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "grep rev is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/grep" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"rev":"main","query":{}}')" == "400" ]]
+[[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "grep query.pattern is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/grep" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
 	-d '{"rev":"main","query":{"pattern":"hello","case_sensitive":true},"context":{"before":0,"after":0},"paths":["docs"],"file_filters":{"include_globs":["docs/**"],"extension_filters":[".txt"]},"pagination":{"limit":10}}')" == "200" ]]
 [[ "$(json_value query.pattern < "$tmp_root/response.txt")" == "hello" ]]
 [[ "$(json_value query.case_sensitive < "$tmp_root/response.txt")" == "true" ]]

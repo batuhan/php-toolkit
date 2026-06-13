@@ -464,6 +464,14 @@ class HttpApiServer {
 		}
 		if ( 'grep' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
 			$options = array_merge( $query, $body );
+			if ( 'POST' === $method ) {
+				if ( ! isset( $options['rev'] ) || ! is_string( $options['rev'] ) || '' === trim( $options['rev'] ) ) {
+					throw new ApiError( 'grep rev is required', 400 );
+				}
+				if ( ! isset( $body['query'] ) || ! is_array( $body['query'] ) || ! isset( $body['query']['pattern'] ) || ! is_string( $body['query']['pattern'] ) || '' === trim( $body['query']['pattern'] ) ) {
+					throw new ApiError( 'grep query.pattern is required', 400 );
+				}
+			}
 			$pattern = null;
 			if ( isset( $body['query'] ) && is_array( $body['query'] ) ) {
 				$pattern = $body['query']['pattern'] ?? null;
