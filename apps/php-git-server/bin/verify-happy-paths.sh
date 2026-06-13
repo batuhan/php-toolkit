@@ -476,8 +476,36 @@ dc exec -T -e PHP_GIT_SERVER_TOKEN_ID="$revoked_key_id" -e PHP_GIT_SERVER_TOKEN=
 [[ "$(status_code "$base_url/$repo_id/info/refs?service=git-upload-pack")" == "401" ]]
 grep -q 'missing_auth' "$tmp_root/response.txt"
 
+[[ "$(status_code "$base_url/$repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{"operation":"download","objects":[]}' )" == "401" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+grep -qi '^LFS-Authenticate: Basic realm="Git LFS"' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "missing_auth" ]]
+
+[[ "$(status_code "$base_url/$repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u 'auth:not-a-real-key' \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{"operation":"download","objects":[]}' )" == "401" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+grep -qi '^LFS-Authenticate: Basic realm="Git LFS"' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "invalid_key" ]]
+
 [[ "$(status_code "$base_url/not-allowed/repo/info/refs?service=git-upload-pack" -u "auth:$key")" == "403" ]]
 grep -q 'repo_not_allowed_by_key_pattern' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/not-allowed/repo/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{"operation":"download","objects":[]}' )" == "403" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "repo_not_allowed_by_key_pattern" ]]
 
 : > "$git_headers"
 [[ "$(status_code "$base_url/$repo_id/info/refs?service=git-upload-pack" -D "$git_headers" -u "auth:$key")" == "200" ]]

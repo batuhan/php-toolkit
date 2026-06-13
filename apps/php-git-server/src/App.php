@@ -179,7 +179,7 @@ final class App {
 		$path = parse_url($originalUri, PHP_URL_PATH) ?: '/';
 		$repo = $this->repoFromGitHttpPath($path);
 		$scope = $this->scopeForGitHttpRequest($method, $originalUri, is_string($rawBody) ? $rawBody : '');
-		$authorization = $this->authorizationForGitForward($repo, $scope);
+		$authorization = $this->authorizationForGitForward($repo, $scope, $this->isLfsHttpPath($path));
 		$url = $this->requestBaseUrl() . $this->normalizeGitHttpUri($originalUri);
 		$request = new IncomingRequest($url, [
 			'method' => $method,
@@ -263,41 +263,41 @@ final class App {
 		return $token;
 	}
 
-	private function authorizationForGitForward(string $repo, string $requiredScope): ?string {
+	private function authorizationForGitForward(string $repo, string $requiredScope, bool $isLfs = false): ?string {
 		$headers = $this->requestHeaders();
 		$authorization = $headers['authorization'] ?? '';
 		if ($authorization === '') {
-			$this->challengeGitAuth('missing_auth');
+			$this->challengeGitAuth('missing_auth', $isLfs);
 		}
 		if (!preg_match('/^Basic\s+(.+)$/i', $authorization, $matches)) {
 			return null;
 		}
 		$decoded = base64_decode($matches[1], true);
 		if (!is_string($decoded) || !str_contains($decoded, ':')) {
-			$this->challengeGitAuth('invalid_basic_auth');
+			$this->challengeGitAuth('invalid_basic_auth', $isLfs);
 		}
 		[$username, $password] = explode(':', $decoded, 2);
 		if ($username !== 'auth') {
 			return null;
 		}
 		if ($password === '') {
-			$this->challengeGitAuth('missing_key');
+			$this->challengeGitAuth('missing_key', $isLfs);
 		}
 		$key = $this->tokens->authenticate($password);
 		if ($key === null) {
-			$this->challengeGitAuth('invalid_key');
+			$this->challengeGitAuth('invalid_key', $isLfs);
 		}
 		if (!RepoPattern::matches($key['repo_pattern'], $repo)) {
-			$this->gitError(403, 'repo_not_allowed_by_key_pattern');
+			$this->gitError(403, 'repo_not_allowed_by_key_pattern', $isLfs);
 		}
 		foreach ([$requiredScope] as $scope) {
 			if (!in_array($scope, $key['scopes'], true)) {
-				$this->gitError(403, 'insufficient_scope:' . $scope);
+				$this->gitError(403, 'insufficient_scope:' . $scope, $isLfs);
 			}
 		}
 		if (!$this->repos->exists($repo)) {
 			if (!in_array('repo:write', $key['scopes'], true)) {
-				$this->gitError(404, 'repository_not_found_and_key_cannot_create_repos');
+				$this->gitError(404, 'repository_not_found_and_key_cannot_create_repos', $isLfs);
 			}
 			$this->repos->ensure($repo);
 		}
@@ -476,6 +476,10 @@ final class App {
 			(bool) preg_match('#^/(.+)/(info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path);
 	}
 
+	private function isLfsHttpPath(string $path): bool {
+		return (bool) preg_match('#(?:^|/)info/lfs(?:/|$)#', $path);
+	}
+
 	private function repoFromGitHttpPath(string $path): string {
 		if (preg_match('#^/(.+)\.git(?:/|$)#', $path, $matches)) {
 			return $this->stripGitNamespaceSuffix(rawurldecode($matches[1]));
@@ -557,13 +561,29 @@ final class App {
 		echo $body . "\n";
 	}
 
-	private function challengeGitAuth(string $message): never {
+	private function challengeGitAuth(string $message, bool $isLfs = false): never {
+		if ($isLfs) {
+			$this->lfsError(401, $message, ['LFS-Authenticate' => 'Basic realm="Git LFS"']);
+		}
 		$this->text(401, $message, ['WWW-Authenticate' => 'Basic realm="PHP Git Server"']);
 		exit;
 	}
 
-	private function gitError(int $status, string $message): never {
+	private function gitError(int $status, string $message, bool $isLfs = false): never {
+		if ($isLfs) {
+			$this->lfsError($status, $message);
+		}
 		$this->text($status, $message);
+		exit;
+	}
+
+	private function lfsError(int $status, string $message, array $headers = []): never {
+		http_response_code($status);
+		foreach ($headers as $name => $value) {
+			header($name . ': ' . $value);
+		}
+		header('Content-Type: application/vnd.git-lfs+json');
+		echo json_encode(['message' => $message], JSON_UNESCAPED_SLASHES);
 		exit;
 	}
 
