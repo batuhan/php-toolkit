@@ -522,8 +522,14 @@ class HttpApiServer {
 		}
 		if ( 'POST' === $method ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
-			$this->enforce_ref_policy( $claims, $repo, 'refs/tags/' . ( $body['name'] ?? '' ), null, null );
-			$this->json( $response, 200, $this->store->create_tag( $repo, $body['name'] ?? null, $body['target'] ?? $body['sha'] ?? $body['ref'] ?? 'HEAD', $body ) );
+			if ( ! isset( $body['name'] ) || ! is_string( $body['name'] ) || '' === trim( $body['name'] ) ) {
+				throw new ApiError( 'tag name is required', 400 );
+			}
+			if ( ! isset( $body['target'] ) || ! is_string( $body['target'] ) || '' === trim( $body['target'] ) ) {
+				throw new ApiError( 'tag target is required', 400 );
+			}
+			$this->enforce_ref_policy( $claims, $repo, 'refs/tags/' . $body['name'], null, null );
+			$this->json( $response, 200, $this->store->create_tag( $repo, $body['name'], $body['target'], $body ) );
 			return;
 		}
 		if ( 'DELETE' === $method && ( isset( $parts[0] ) || isset( $body['name'] ) || isset( $query['name'] ) ) ) {

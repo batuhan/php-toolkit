@@ -2205,6 +2205,20 @@ PHP
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
+	-d "{\"target\":\"$commit_sha\"}")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "tag name is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"name":"missing-target"}')" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "tag target is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
 	-d "{\"name\":\"v1\",\"target\":\"$commit_sha\"}")" == "200" ]]
 [[ "$(json_value name < "$tmp_root/response.txt")" == "v1" ]]
 [[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
