@@ -45,6 +45,7 @@ class RepositoryStore {
 				'base_repo'      => $base_repo,
 				'webhooks'       => is_array( $webhooks ) ? array_values( $webhooks ) : array(),
 				'webhook_deliveries' => array(),
+				'webhook_retries' => array(),
 				'import_archival' => null,
 				'sync_run_count' => 0,
 				'credentials'    => array(),
@@ -74,6 +75,7 @@ class RepositoryStore {
 			'baseRepo'      => $metadata['base_repo'] ?? null,
 			'webhooks'      => $this->public_webhooks( $metadata['webhooks'] ?? array() ),
 			'webhookDeliveries' => $metadata['webhook_deliveries'] ?? array(),
+			'webhookRetries' => $this->public_webhook_retries( $metadata['webhook_retries'] ?? array() ),
 			'importArchival' => $metadata['import_archival'] ?? null,
 			'createdAt'     => $metadata['created_at'] ?? null,
 			'updatedAt'     => $metadata['updated_at'] ?? null,
@@ -1102,6 +1104,7 @@ class RepositoryStore {
 	}
 
 	public function dispatch_webhooks( $id, $event, $payload ) {
+		$this->process_due_webhook_retries( $id );
 		$metadata = $this->read_metadata( $id );
 		$webhooks = is_array( $metadata['webhooks'] ?? null ) ? $metadata['webhooks'] : array();
 		if ( empty( $webhooks ) ) {
@@ -1119,10 +1122,15 @@ class RepositoryStore {
 			if ( ! $this->webhook_subscribes_to_event( $events, $event ) ) {
 				continue;
 			}
-			$deliveries[] = $this->deliver_webhook( $event, $payload, $webhook, $index );
+			$delivery = $this->deliver_webhook( $event, $payload, $webhook, $index, 1 );
+			$deliveries[] = $delivery;
+			if ( empty( $delivery['ok'] ) ) {
+				$metadata['webhook_retries'][] = $this->retry_entry_for_delivery( $event, $payload, $webhook, $index, $delivery, 1 );
+			}
 		}
 		if ( ! empty( $deliveries ) ) {
 			$metadata['webhook_deliveries'] = array_slice( array_merge( $deliveries, $metadata['webhook_deliveries'] ?? array() ), 0, 20 );
+			$metadata['webhook_retries'] = array_slice( $metadata['webhook_retries'] ?? array(), -100 );
 			$metadata['updated_at'] = gmdate( 'c' );
 			$this->write_metadata( $id, $metadata );
 		}
@@ -1177,6 +1185,26 @@ class RepositoryStore {
 		return $public;
 	}
 
+	private function public_webhook_retries( $retries ) {
+		$public = array();
+		foreach ( is_array( $retries ) ? $retries : array() as $retry ) {
+			if ( ! is_array( $retry ) ) {
+				continue;
+			}
+			$public[] = array(
+				'event'          => $retry['event'] ?? null,
+				'url'            => $retry['url'] ?? null,
+				'webhookId'      => $retry['webhookId'] ?? null,
+				'attempt'        => $retry['attempt'] ?? 1,
+				'nextAttemptAt'  => $retry['nextAttemptAt'] ?? null,
+				'lastStatusCode' => $retry['lastStatusCode'] ?? null,
+				'lastError'      => $retry['lastError'] ?? null,
+			);
+		}
+
+		return $public;
+	}
+
 	private function webhook_subscribes_to_event( $events, $event ) {
 		foreach ( $events as $subscribed ) {
 			if ( '*' === $subscribed || $event === $subscribed ) {
@@ -1190,7 +1218,85 @@ class RepositoryStore {
 		return false;
 	}
 
-	private function deliver_webhook( $event, $payload, $webhook, $index ) {
+	private function process_due_webhook_retries( $id ) {
+		$metadata = $this->read_metadata( $id );
+		$queue = is_array( $metadata['webhook_retries'] ?? null ) ? $metadata['webhook_retries'] : array();
+		if ( empty( $queue ) ) {
+			return array();
+		}
+		$now = time();
+		$remaining = array();
+		$deliveries = array();
+		foreach ( $queue as $retry ) {
+			if ( ! is_array( $retry ) || strtotime( $retry['nextAttemptAt'] ?? '' ) > $now ) {
+				$remaining[] = $retry;
+				continue;
+			}
+			$webhook_match = $this->webhook_for_retry( $metadata['webhooks'] ?? array(), $retry );
+			if ( null === $webhook_match ) {
+				continue;
+			}
+			list( $webhook, $index ) = $webhook_match;
+			$attempt = (int) ( $retry['attempt'] ?? 1 ) + 1;
+			$delivery = $this->deliver_webhook( $retry['event'], $retry['payload'] ?? array(), $webhook, $index, $attempt );
+			$deliveries[] = $delivery;
+			if ( empty( $delivery['ok'] ) && $attempt < $this->webhook_max_attempts( $webhook ) ) {
+				$remaining[] = $this->retry_entry_for_delivery( $retry['event'], $retry['payload'] ?? array(), $webhook, $index, $delivery, $attempt );
+			}
+		}
+		if ( ! empty( $deliveries ) || count( $remaining ) !== count( $queue ) ) {
+			$metadata['webhook_deliveries'] = array_slice( array_merge( $deliveries, $metadata['webhook_deliveries'] ?? array() ), 0, 20 );
+			$metadata['webhook_retries'] = array_slice( $remaining, -100 );
+			$metadata['updated_at'] = gmdate( 'c' );
+			$this->write_metadata( $id, $metadata );
+		}
+
+		return $deliveries;
+	}
+
+	private function webhook_for_retry( $webhooks, $retry ) {
+		foreach ( is_array( $webhooks ) ? $webhooks : array() as $index => $webhook ) {
+			if ( ! is_array( $webhook ) ) {
+				continue;
+			}
+			$id_matches = isset( $retry['webhookId'] ) && ( $webhook['id'] ?? (string) $index ) === $retry['webhookId'];
+			$index_matches = isset( $retry['webhookIndex'] ) && (int) $retry['webhookIndex'] === (int) $index;
+			if ( $id_matches || $index_matches ) {
+				return array( $webhook, $index );
+			}
+		}
+
+		return null;
+	}
+
+	private function retry_entry_for_delivery( $event, $payload, $webhook, $index, $delivery, $attempt ) {
+		return array(
+			'event'          => $event,
+			'payload'        => $payload,
+			'url'            => $webhook['url'],
+			'webhookId'      => $webhook['id'] ?? (string) $index,
+			'webhookIndex'   => $index,
+			'attempt'        => $attempt,
+			'nextAttemptAt'  => gmdate( 'c', time() + $this->webhook_retry_delay( $webhook, $attempt ) ),
+			'lastStatusCode' => $delivery['statusCode'] ?? 0,
+			'lastError'      => $delivery['error'] ?? null,
+		);
+	}
+
+	private function webhook_max_attempts( $webhook ) {
+		return max( 1, min( 10, (int) ( $webhook['maxAttempts'] ?? $webhook['max_attempts'] ?? 3 ) ) );
+	}
+
+	private function webhook_retry_delay( $webhook, $attempt ) {
+		if ( isset( $webhook['retryDelay'] ) || isset( $webhook['retry_delay'] ) ) {
+			return max( 0, (int) ( $webhook['retryDelay'] ?? $webhook['retry_delay'] ) );
+		}
+		$delays = array( 60, 300, 900 );
+
+		return $delays[ max( 0, min( count( $delays ) - 1, $attempt - 1 ) ) ];
+	}
+
+	private function deliver_webhook( $event, $payload, $webhook, $index, $attempt = 1 ) {
 		$body = json_encode( $payload );
 		$timestamp = time();
 		$secret = (string) ( $webhook['secret'] ?? '' );
@@ -1227,6 +1333,8 @@ class RepositoryStore {
 		}
 		if ( 0 === $status ) {
 			$error = 'delivery failed';
+		} elseif ( $status < 200 || $status >= 300 ) {
+			$error = 'delivery returned HTTP ' . $status;
 		}
 
 		return array(
@@ -1235,6 +1343,7 @@ class RepositoryStore {
 			'webhookId'   => $webhook['id'] ?? (string) $index,
 			'statusCode'  => $status,
 			'ok'          => $status >= 200 && $status < 300,
+			'attempt'     => $attempt,
 			'deliveredAt' => gmdate( 'c' ),
 			'error'       => $error,
 		);

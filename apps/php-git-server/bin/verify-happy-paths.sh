@@ -12,6 +12,7 @@ fork_repo_id="e2e/fork-$(date +%s)-$$"
 inherit_repo_id="e2e/inherit-source-$(date +%s)-$$"
 inherit_fork_repo_id="e2e/inherit-fork-$(date +%s)-$$"
 tag_fork_repo_id="e2e/tag-fork-$(date +%s)-$$"
+retry_repo_id="e2e/retry-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
 cleanup() {
 	rm -rf "$tmp_root"
@@ -258,6 +259,44 @@ commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 tag_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
 [[ "$(status_code "$base_url/api/repos/$tag_fork_repo_id/files?path=docs/hello.txt" -H "Authorization: Bearer $tag_fork_jwt")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"id\":\"$retry_repo_id\",\"defaultBranch\":\"main\",\"webhooks\":[{\"id\":\"retry-me\",\"url\":\"http://127.0.0.1:1/unreachable\",\"secret\":\"retry-secret\",\"events\":[\"push\"],\"retryDelay\":0,\"maxAttempts\":2,\"timeout\":0.2}]}")" == "201" ]]
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$retry_repo_id\",\"scopes\":[\"repo:write\",\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+retry_jwt="$(json_value token < "$tmp_root/response.txt")"
+retry_auth_header="Authorization: Bearer $retry_jwt"
+[[ "$(status_code "$base_url/api/repos/$retry_repo_id/commits" \
+	-X POST \
+	-H "$retry_auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"commitMessage":"retry one","files":[{"path":"retry.txt","content":"one"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+[[ "$(status_code "$base_url/api/repos/$retry_repo_id" -H "$retry_auth_header")" == "200" ]]
+[[ "$(json_value webhookDeliveries.0.ok < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_value webhookDeliveries.0.attempt < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(json_value webhookRetries.0.webhookId < "$tmp_root/response.txt")" == "retry-me" ]]
+[[ "$(json_value webhookRetries.0.attempt < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(status_code "$base_url/api/repos/$retry_repo_id/commits" \
+	-X POST \
+	-H "$retry_auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"commitMessage":"retry two","files":[{"path":"retry.txt","content":"two"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+[[ "$(status_code "$base_url/api/repos/$retry_repo_id" -H "$retry_auth_header")" == "200" ]]
+[[ "$(json_value webhookDeliveries.0.attempt < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(json_value webhookDeliveries.1.attempt < "$tmp_root/response.txt")" == "2" ]]
+[[ "$(json_value webhookDeliveries.1.webhookId < "$tmp_root/response.txt")" == "retry-me" ]]
+[[ "$(json_value webhookRetries.0.webhookId < "$tmp_root/response.txt")" == "retry-me" ]]
+[[ "$(json_value webhookRetries.0.attempt < "$tmp_root/response.txt")" == "1" ]]
+if grep -q 'retry-secret' "$tmp_root/response.txt"; then
+	echo "repo metadata exposed retry webhook secret" >&2
+	exit 1
+fi
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
 [[ "$(json_value webhooks.0.id < "$tmp_root/response.txt")" == "health" ]]
