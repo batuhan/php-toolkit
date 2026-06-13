@@ -205,6 +205,9 @@ grep -qi 'HttpOnly' "$admin_headers"
 grep -qi 'SameSite=Lax' "$admin_headers"
 grep -qi 'X-Frame-Options: DENY' "$admin_headers"
 admin_csrf="$(html_attr_value _csrf < "$tmp_root/response.txt")"
+: > "$admin_headers"
+[[ "$(curl -sS -D "$admin_headers" -o "$tmp_root/admin-forwarded.txt" -w '%{http_code}' -H 'X-Forwarded-Proto: https' "$base_url/admin")" == "200" ]]
+grep -qi 'Set-Cookie: PHPGITADMINSESSID=.*Secure' "$admin_headers"
 [[ -n "$admin_csrf" ]]
 [[ "$(status_code "$base_url/admin/login" -b "$admin_cookie" -c "$admin_cookie" -X POST -d 'password=admin')" == "400" ]]
 grep -q 'admin_csrf_invalid' "$tmp_root/response.txt"
