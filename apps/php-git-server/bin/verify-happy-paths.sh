@@ -18,6 +18,7 @@ mirror_repo_id="e2e/mirror-$(date +%s)-$$"
 jwt_create_repo_id="e2e/jwt-create-$(date +%s)-$$"
 forwarded_repo_id="e2e/forwarded-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
+api_coverage_file="$tmp_root/api-coverage.txt"
 cleanup() {
 	rm -rf "$tmp_root"
 }
@@ -26,8 +27,137 @@ trap cleanup EXIT
 status_code() {
 	local url="$1"
 	shift
+	local args=("$@")
+	local method
+	method="$(curl_method "${args[@]}")"
+	record_api_route "$method" "$url"
 	: > "$tmp_root/response.txt"
-	curl -sS -o "$tmp_root/response.txt" -w '%{http_code}' "$@" "$url"
+	curl -sS -o "$tmp_root/response.txt" -w '%{http_code}' "${args[@]}" "$url"
+}
+
+curl_method() {
+	local method="GET"
+	local index
+	for (( index = 1; index <= $#; index++ )); do
+		case "${!index}" in
+			-X|--request)
+				local next=$((index + 1))
+				method="${!next:-$method}"
+				;;
+			-I|--head)
+				method="HEAD"
+				;;
+		esac
+	done
+	printf '%s' "${method^^}"
+}
+
+record_api_route() {
+	local method="$1"
+	local url="$2"
+	local path="${url#"$base_url"}"
+	path="${path%%\?*}"
+	if [[ "$path" != /api/repos && "$path" != /api/repos/* ]]; then
+		return
+	fi
+	local route=""
+	case "$path" in
+		/api/repos)
+			route="/api/repos"
+			;;
+		/api/repos/*/git-credentials/*)
+			route="/api/repos/{repo_name}/git-credentials/{git_credential_id}"
+			;;
+		/api/repos/*/tags/*)
+			route="/api/repos/{repo_name}/tags/{tag_name}"
+			;;
+		/api/repos/*/files/metadata)
+			route="/api/repos/{repo_name}/files/metadata"
+			;;
+		/api/repos/*/branches/create)
+			route="/api/repos/{repo_name}/branches/create"
+			;;
+		/api/repos/*/branches/diff)
+			route="/api/repos/{repo_name}/branches/diff"
+			;;
+		/api/repos/*/base)
+			route="/api/repos/{repo_name}/base"
+			;;
+		/api/repos/*/branches)
+			route="/api/repos/{repo_name}/branches"
+			;;
+		/api/repos/*/commit-pack)
+			route="/api/repos/{repo_name}/commit-pack"
+			;;
+		/api/repos/*/diff-commit)
+			route="/api/repos/{repo_name}/diff-commit"
+			;;
+		/api/repos/*/pull-upstream)
+			route="/api/repos/{repo_name}/pull-upstream"
+			;;
+		/api/repos/*/reset-commits)
+			route="/api/repos/{repo_name}/reset-commits"
+			;;
+		/api/repos/*/restore-commit)
+			route="/api/repos/{repo_name}/restore-commit"
+			;;
+		/api/repos/*/git-credentials)
+			route="/api/repos/{repo_name}/git-credentials"
+			;;
+		/api/repos/*/archive)
+			route="/api/repos/{repo_name}/archive"
+			;;
+		/api/repos/*/blame)
+			route="/api/repos/{repo_name}/blame"
+			;;
+		/api/repos/*/commit)
+			route="/api/repos/{repo_name}/commit"
+			;;
+		/api/repos/*/commits)
+			route="/api/repos/{repo_name}/commits"
+			;;
+		/api/repos/*/diff)
+			route="/api/repos/{repo_name}/diff"
+			;;
+		/api/repos/*/file)
+			route="/api/repos/{repo_name}/file"
+			;;
+		/api/repos/*/files)
+			route="/api/repos/{repo_name}/files"
+			;;
+		/api/repos/*/grep)
+			route="/api/repos/{repo_name}/grep"
+			;;
+		/api/repos/*/merge)
+			route="/api/repos/{repo_name}/merge"
+			;;
+		/api/repos/*/notes)
+			route="/api/repos/{repo_name}/notes"
+			;;
+		/api/repos/*/tags)
+			route="/api/repos/{repo_name}/tags"
+			;;
+		/api/repos/*)
+			route="/api/repos/{repo_name}"
+			;;
+	esac
+	if [[ -n "$route" ]]; then
+		printf '%s %s\n' "$method" "$route" >> "$api_coverage_file"
+	fi
+}
+
+verify_api_route_coverage() {
+	local expected="$tmp_root/api-expected-routes.txt"
+	local actual="$tmp_root/api-actual-routes.txt"
+	local missing="$tmp_root/api-missing-routes.txt"
+	awk '{ print $1 " " $2 }' "$app_dir/api-parity-routes.txt" | sort -u > "$expected"
+	sort -u "$api_coverage_file" > "$actual"
+	comm -23 "$expected" "$actual" > "$missing"
+	if [[ -s "$missing" ]]; then
+		echo "Happy-path verifier did not exercise every non-deprecated API route:" >&2
+		cat "$missing" >&2
+		exit 1
+	fi
 }
 
 health_code() {
@@ -476,6 +606,32 @@ grep -q 'hello inherited develop' "$tmp_root/response.txt"
 	-d '{"commitMessage":"api commit","files":[{"path":"docs/hello.txt","content":"hello api"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"target_branch":"api-reset","base_ref":"main"}')" == "200" ]]
+[[ "$(json_value target_branch < "$tmp_root/response.txt")" == "api-reset" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/restore-commit" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"sha\":\"$commit_sha\",\"target_branch\":\"api-reset\",\"commit_message\":\"api restore commit\"}")" == "201" ]]
+[[ "$(json_value result.branch < "$tmp_root/response.txt")" == "api-reset" ]]
+[[ "$(json_value commit.commit_sha < "$tmp_root/response.txt")" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(json_has_field commitSha < "$tmp_root/response.txt")" == "false" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/reset-commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"sha\":\"$commit_sha\",\"target_branch\":\"api-reset\"}")" == "200" ]]
+[[ "$(json_value result.branch < "$tmp_root/response.txt")" == "api-reset" ]]
+[[ "$(json_value result.new_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(json_value commit.commit_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
+[[ "$(json_has_field commitSha < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/v1/repos/file?path=docs/hello.txt" -H "$auth_header")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
@@ -1463,5 +1619,7 @@ cd "$lfs_client_clone"
 GIT_TERMINAL_PROMPT=0 git lfs pull >/dev/null
 grep -q 'hello from git lfs client' assets/client.bin
 git lfs ls-files | grep -q 'assets/client.bin'
+
+verify_api_route_coverage
 
 printf 'PHP Git Server happy paths verified for Git repo %s and API repo %s\n' "$repo_id" "$api_repo_id"
