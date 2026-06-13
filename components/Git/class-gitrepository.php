@@ -457,7 +457,22 @@ class GitRepository {
 					$deletes[] = $path;
 					continue;
 				}
+				if ( ! $incoming_entry instanceof TreeEntry ) {
+					continue;
+				}
 				$current_entry = $current_branch_diff[ $name ] ?? null;
+				if ( null === $current_entry && is_array( $incoming_entry->content ) && ! isset( $incoming_entry->content['type'] ) ) {
+					$tree_stack[] = array( $incoming_entry->content, array(), $path );
+					continue;
+				}
+				if ( null === $current_entry && TreeEntry::FILE_MODE_DIRECTORY === $incoming_entry->get_mode_bucket() ) {
+					$updates += $this->blob_updates_from_tree_entry( $path, $incoming_entry );
+					continue;
+				}
+				if ( null === $current_entry ) {
+					$updates[ $path ] = $this->read_object( $incoming_entry->hash )->consume_all();
+					continue;
+				}
 				$is_text       = is_array( $incoming_entry->content ) && isset( $incoming_entry->content['type'] ) && 'text' === $incoming_entry->content['type'];
 				if ( $is_text ) {
 					$ancestor_content = $this->read_object_by_path( $path, $common_ancestor_commit_hash )->consume_all();
@@ -514,6 +529,21 @@ class GitRepository {
 			'new_head'  => $new_commit_hash,
 			'conflicts' => $conflicts,
 		);
+	}
+
+	private function blob_updates_from_tree_entry( $path, TreeEntry $entry ) {
+		$updates = array();
+		$tree    = $this->read_object( $entry->hash )->as_tree();
+		foreach ( $tree->entries as $name => $child ) {
+			$child_path = wp_join_unix_paths( $path, $name );
+			if ( TreeEntry::FILE_MODE_DIRECTORY === $child->get_mode_bucket() ) {
+				$updates += $this->blob_updates_from_tree_entry( $child_path, $child );
+				continue;
+			}
+			$updates[ $child_path ] = $this->read_object( $child->hash )->consume_all();
+		}
+
+		return $updates;
 	}
 
 	private function default_merge_function( $data ) {

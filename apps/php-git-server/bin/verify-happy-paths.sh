@@ -1706,6 +1706,63 @@ merge_commit_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/merged.txt" -H "$auth_header")" == "200" ]]
 grep -q 'hello merge' "$tmp_root/response.txt"
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"target_branch":"ff-only-target","base_ref":"main"}')" == "200" ]]
+[[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$merge_commit_sha" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"target_branch":"ff-only-source","base_ref":"main"}')" == "200" ]]
+[[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$merge_commit_sha" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"ff-only-target","commitMessage":"target divergence","files":[{"path":"docs/ff-target.txt","content":"target side"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+ff_only_target_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$ff_only_target_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"ff-only-source","commitMessage":"source divergence","files":[{"path":"docs/ff-source.txt","content":"source side"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+ff_only_source_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$ff_only_source_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"source_branch":"ff-only-source","target_branch":"ff-only-target","strategy":"ff_only"}')" == "409" ]]
+grep -q 'merge is not a fast-forward' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"source_branch":"ff-only-source","target_branch":"ff-only-target","strategy":"ff_only","squash":true}')" == "400" ]]
+grep -q 'squash is incompatible with ff_only strategy' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"source_branch":"ff-only-source","target_branch":"ff-only-target","strategy":"ff_prefer","commit_message":"Merge divergent ff-prefer"}')" == "200" ]]
+ff_prefer_merge_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
+[[ "$ff_prefer_merge_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$ff_prefer_merge_sha" != "$ff_only_source_sha" ]]
+[[ "$(json_value result < "$tmp_root/response.txt")" == "merge_commit" ]]
+[[ "$(json_value merge_base_sha < "$tmp_root/response.txt")" == "$merge_commit_sha" ]]
+[[ "$(json_value source.sha < "$tmp_root/response.txt")" == "$ff_only_source_sha" ]]
+[[ "$(json_value target.old_sha < "$tmp_root/response.txt")" == "$ff_only_target_sha" ]]
+[[ "$(json_value target.new_sha < "$tmp_root/response.txt")" == "$ff_prefer_merge_sha" ]]
+[[ "$(json_value promoted_commits < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/ff-source.txt&ref=ff-only-target" -H "$auth_header")" == "200" ]]
+grep -q 'source side' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/ff-target.txt&ref=ff-only-target" -H "$auth_header")" == "200" ]]
+grep -q 'target side' "$tmp_root/response.txt"
+
 blob_data="$(printf 'packed api' | base64 | tr -d '\n')"
 pack_body="$(printf '%s\n%s\n' \
 	'{"metadata":{"target_branch":"main","commit_message":"pack commit","author":{"name":"Codex","email":"codex@example.test"},"files":[{"path":"docs/packed.txt","operation":"upsert","content_id":"blob-1"}]}}' \

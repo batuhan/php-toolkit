@@ -128,7 +128,15 @@ class HttpApiServer {
 			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main';
 			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? false );
 			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
-			$this->json( $response, 200, $this->store->merge_branch( $repo, $body['sourceBranch'] ?? $body['source_branch'] ?? $body['source'] ?? null, $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main', $body ) );
+			try {
+				$this->json( $response, 200, $this->store->merge_branch( $repo, $body['sourceBranch'] ?? $body['source_branch'] ?? $body['source'] ?? null, $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main', $body ) );
+			} catch ( ApiError $e ) {
+				if ( 409 === (int) $e->status_code ) {
+					$this->json( $response, 409, array( 'error' => $e->getMessage() ) );
+					return;
+				}
+				throw $e;
+			}
 			return;
 		}
 		if ( 'promote-ephemeral-branch' === $resource ) {
@@ -252,7 +260,15 @@ class HttpApiServer {
 			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main';
 			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? false );
 			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
-			$this->json( $response, 200, $this->store->merge_branch( $repo, $body['sourceBranch'] ?? $body['source_branch'] ?? $body['source'] ?? null, $target_branch, $body ) );
+			try {
+				$this->json( $response, 200, $this->store->merge_branch( $repo, $body['sourceBranch'] ?? $body['source_branch'] ?? $body['source'] ?? null, $target_branch, $body ) );
+			} catch ( ApiError $e ) {
+				if ( 409 === (int) $e->status_code ) {
+					$this->json( $response, 409, array( 'error' => $e->getMessage() ) );
+					return;
+				}
+				throw $e;
+			}
 			return;
 		}
 		if ( in_array( $resource, array( 'commits', 'commit', 'diff', 'diff-commit', 'commit-pack', 'reset-commits', 'restore-commit' ), true ) ) {

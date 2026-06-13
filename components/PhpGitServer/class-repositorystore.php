@@ -1227,6 +1227,13 @@ class RepositoryStore {
 		if ( null !== $expected_target && $expected_target !== $old_target ) {
 			throw new ApiError( 'target branch has changed', 409 );
 		}
+		$strategy = $options['strategy'] ?? 'merge';
+		if ( ! in_array( $strategy, array( 'merge', 'ff_only', 'ff_prefer' ), true ) ) {
+			throw new ApiError( 'unsupported merge strategy', 400 );
+		}
+		if ( 'ff_only' === $strategy && $this->bool_option( $options, 'squash' ) ) {
+			throw new ApiError( 'squash is incompatible with ff_only strategy', 400 );
+		}
 		$merge_base_sha   = $repo->find_first_common_ancestor( $old_target, $source_sha );
 		$result_name      = 'merge_commit';
 		$new_head         = $source_sha;
@@ -1237,6 +1244,8 @@ class RepositoryStore {
 		} elseif ( $merge_base_sha === $old_target ) {
 			$result_name = 'fast_forward';
 			$repo->set_branch_tip( $target_ref, $source_sha );
+		} elseif ( 'ff_only' === $strategy ) {
+			throw new ApiError( 'merge is not a fast-forward', 409 );
 		} else {
 			try {
 				$repo->checkout( $target_ref );
