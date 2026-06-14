@@ -175,6 +175,45 @@ class RepositoryStoreTest extends TestCase {
 		$store->create_lfs_lock( 'team/project', array( 'path' => '../outside.bin' ), 'alice' );
 	}
 
+	public function test_lfs_lock_pagination_rejects_invalid_limits_and_cursors() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+		$store->create_lfs_lock( 'team/project', array( 'path' => 'assets/model.bin' ), 'alice' );
+
+		try {
+			$store->list_lfs_locks( 'team/project', array( 'limit' => 'abc' ) );
+			$this->fail( 'Expected non-integer LFS lock limit to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 422, $error->status_code );
+			$this->assertSame( 'invalid lfs lock limit', $error->getMessage() );
+		}
+
+		try {
+			$store->list_lfs_locks( 'team/project', array( 'limit' => 0 ) );
+			$this->fail( 'Expected LFS lock limit below minimum to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 422, $error->status_code );
+			$this->assertSame( 'lfs lock limit is below minimum 1', $error->getMessage() );
+		}
+
+		try {
+			$store->verify_lfs_locks( 'team/project', 'alice', array( 'limit' => 101 ) );
+			$this->fail( 'Expected LFS lock verify limit above maximum to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 422, $error->status_code );
+			$this->assertSame( 'lfs lock limit is above maximum 100', $error->getMessage() );
+		}
+
+		try {
+			$store->verify_lfs_locks( 'team/project', 'alice', array( 'cursor' => 'not-a-cursor' ) );
+			$this->fail( 'Expected non-integer LFS lock cursor to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 422, $error->status_code );
+			$this->assertSame( 'invalid lfs lock cursor', $error->getMessage() );
+		}
+	}
+
 	public function test_credentials_require_username_and_password() {
 		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
 		$store = new RepositoryStore( $root );

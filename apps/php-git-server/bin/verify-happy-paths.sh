@@ -2945,6 +2945,20 @@ grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value locks.0.id < "$tmp_root/response.txt")" == "$lfs_lock_id" ]]
 
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks?limit=0" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-H 'Accept: application/vnd.git-lfs+json')" == "422" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs lock limit is below minimum 1" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks?cursor=not-a-cursor" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-H 'Accept: application/vnd.git-lfs+json')" == "422" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "invalid lfs lock cursor" ]]
+
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/verify" \
 	-D "$git_headers" \
 	-u "auth:$key" \
@@ -2954,6 +2968,15 @@ grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value ours.0.id < "$tmp_root/response.txt")" == "$lfs_lock_id" ]]
 [[ "$(json_value theirs < "$tmp_root/response.txt")" == "[]" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/verify" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{"limit":101}')" == "422" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs lock limit is above maximum 100" ]]
 
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/$lfs_lock_id/unlock" \
 	-D "$git_headers" \

@@ -3113,8 +3113,8 @@ class RepositoryStore {
 	}
 
 	private function paginate_lfs_locks( $payload, $options ) {
-		$limit  = min( 100, max( 1, (int) ( $options['limit'] ?? 100 ) ) );
-		$cursor = isset( $options['cursor'] ) && preg_match( '/^\d+$/', (string) $options['cursor'] ) ? (int) $options['cursor'] : 0;
+		$limit  = $this->lfs_lock_limit( $options );
+		$cursor = $this->lfs_lock_cursor( $options );
 		$next = null;
 		foreach ( array( 'locks', 'ours', 'theirs' ) as $key ) {
 			if ( ! isset( $payload[ $key ] ) ) {
@@ -3132,6 +3132,37 @@ class RepositoryStore {
 		}
 
 		return $payload;
+	}
+
+	private function lfs_lock_limit( $options ) {
+		if ( ! array_key_exists( 'limit', $options ) ) {
+			return 100;
+		}
+		$limit = $options['limit'];
+		if ( is_array( $limit ) || ! preg_match( '/^-?\d+$/', (string) $limit ) ) {
+			throw new ApiError( 'invalid lfs lock limit', 422 );
+		}
+		$limit = (int) $limit;
+		if ( $limit < 1 ) {
+			throw new ApiError( 'lfs lock limit is below minimum 1', 422 );
+		}
+		if ( $limit > 100 ) {
+			throw new ApiError( 'lfs lock limit is above maximum 100', 422 );
+		}
+
+		return $limit;
+	}
+
+	private function lfs_lock_cursor( $options ) {
+		if ( ! array_key_exists( 'cursor', $options ) ) {
+			return 0;
+		}
+		$cursor = $options['cursor'];
+		if ( is_array( $cursor ) || ! preg_match( '/^\d+$/', (string) $cursor ) ) {
+			throw new ApiError( 'invalid lfs lock cursor', 422 );
+		}
+
+		return (int) $cursor;
 	}
 
 	private function strict_paginate( $key, $items, $options, $limits = array() ) {
