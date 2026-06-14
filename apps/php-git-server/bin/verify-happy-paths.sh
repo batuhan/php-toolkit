@@ -2279,6 +2279,13 @@ grep -q 'v1' "$tmp_root/response.txt"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
+	-d '{"note":"missing sha","action":"add"}')" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "note sha is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
 	-d "{\"sha\":\"$commit_sha\",\"note\":\"reviewed\",\"action\":\"add\"}")" == "201" ]]
 [[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 [[ "$(json_value target_ref < "$tmp_root/response.txt")" == "refs/notes/commits" ]]
@@ -2319,6 +2326,13 @@ notes_ref_sha="$(json_value new_ref_sha < "$tmp_root/response.txt")"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q 'reviewed again' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
+	-X DELETE \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"expected_ref_sha\":\"$notes_ref_sha\"}")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "note sha is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
 	-X DELETE \

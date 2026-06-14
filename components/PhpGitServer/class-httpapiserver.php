@@ -558,6 +558,9 @@ class HttpApiServer {
 		}
 		if ( 'POST' === $method || 'PUT' === $method || 'PATCH' === $method ) {
 			$this->authenticate( $request, $repo, 'git:write' );
+			if ( ! is_string( $sha ) || '' === trim( $sha ) ) {
+				throw new ApiError( 'note sha is required', 400 );
+			}
 			$action = strtolower( (string) ( $body['action'] ?? '' ) );
 			if ( 'remove' === $action || 'delete' === $action ) {
 				$this->json( $response, 201, $this->store->delete_note( $repo, $sha, $body ) );
@@ -569,6 +572,9 @@ class HttpApiServer {
 		}
 		if ( 'DELETE' === $method ) {
 			$this->authenticate( $request, $repo, 'git:write' );
+			if ( ! is_string( $sha ) || '' === trim( $sha ) ) {
+				throw new ApiError( 'note sha is required', 400 );
+			}
 			$this->json( $response, 201, $this->store->delete_note( $repo, $sha, $body ) );
 			return;
 		}
