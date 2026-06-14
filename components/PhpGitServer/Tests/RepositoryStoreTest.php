@@ -275,6 +275,10 @@ class RepositoryStoreTest extends TestCase {
 		$this->assertSame( 'assets/model.bin', $conflict['path'] );
 		$this->assertNull( $store->lfs_lock_conflict_for_update( 'team/project', 'alice', $initial['commitSha'], $changed_locked_path['commitSha'] ) );
 		$this->assertNull( $store->lfs_lock_conflict_for_update( 'team/project', 'bob', $changed_locked_path['commitSha'], $changed_other_path['commitSha'] ) );
+		$conflict = $store->lfs_lock_conflict_for_paths( 'team/project', 'bob', array( 'assets/model.bin' ) );
+		$this->assertSame( 'assets/model.bin', $conflict['path'] );
+		$this->assertNull( $store->lfs_lock_conflict_for_paths( 'team/project', 'alice', array( 'assets/model.bin' ) ) );
+		$this->assertNull( $store->lfs_lock_conflict_for_paths( 'team/project', 'bob', array( 'docs/readme.txt' ) ) );
 	}
 
 	public function test_credentials_require_username_and_password() {

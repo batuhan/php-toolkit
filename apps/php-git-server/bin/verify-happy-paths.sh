@@ -3006,6 +3006,12 @@ if GIT_TERMINAL_PROMPT=0 git -C "$lfs_lock_conflict_client" push origin HEAD:mai
 fi
 grep -q 'lfs lock rejected update to assets/client.bin' "$tmp_root/lfs-lock-conflict-push.log"
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commit" \
+	-H "Authorization: Bearer $lfs_conflict_jwt" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"main","commitMessage":"blocked locked path api commit","files":[{"path":"assets/client.bin","content":"blocked by api lock"}],"author":{"name":"LFS Conflict User","email":"lfs-conflict@example.test"}}')" == "403" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "lfs lock rejected update to assets/client.bin" ]]
+
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/$lfs_lock_id/unlock" \
 	-D "$git_headers" \
 	-u "auth:$key" \

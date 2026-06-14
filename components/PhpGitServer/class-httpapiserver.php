@@ -1306,12 +1306,60 @@ class HttpApiServer {
 
 	private function enforce_commit_policy( $claims, $repo, $body ) {
 		$metadata = $this->commit_request_metadata( $body );
+		$this->enforce_lfs_lock_policy_for_paths( $claims, $repo, $this->commit_request_paths( $metadata, $body ) );
 		$target_branch = $metadata['targetBranch'] ?? $metadata['target_branch'] ?? null;
 		if ( ! $target_branch ) {
 			return;
 		}
 		$target_ephemeral = $this->bool_value( $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false );
 		$this->enforce_ref_policy_for_payload( $claims, $metadata, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
+	}
+
+	private function enforce_lfs_lock_policy_for_paths( $claims, $repo, $paths ) {
+		$conflict = $this->store->lfs_lock_conflict_for_paths( $repo, $this->lfs_lock_owner( $claims ), $paths );
+		if ( $conflict ) {
+			throw new ApiError( 'lfs lock rejected update to ' . ( $conflict['path'] ?? 'locked path' ), 403 );
+		}
+	}
+
+	private function commit_request_paths( $metadata, $body ) {
+		$paths = array();
+		foreach ( array( $metadata, $body ) as $payload ) {
+			if ( ! is_array( $payload ) ) {
+				continue;
+			}
+			foreach ( $payload['files'] ?? array() as $file ) {
+				if ( is_array( $file ) && isset( $file['path'] ) ) {
+					$paths[] = $file['path'];
+				}
+			}
+			foreach ( $payload['deletes'] ?? array() as $path ) {
+				$paths[] = $path;
+			}
+			if ( isset( $payload['diff'] ) && is_string( $payload['diff'] ) ) {
+				$paths = array_merge( $paths, $this->paths_from_unified_diff( $payload['diff'] ) );
+			}
+		}
+
+		return array_values( array_unique( array_map( 'strval', $paths ) ) );
+	}
+
+	private function paths_from_unified_diff( $diff ) {
+		$paths = array();
+		foreach ( preg_split( "/\r\n|\n|\r/", (string) $diff ) as $line ) {
+			if ( 0 === strpos( $line, '--- ' ) || 0 === strpos( $line, '+++ ' ) ) {
+				$path = substr( $line, 4 );
+				if ( '/dev/null' === $path ) {
+					continue;
+				}
+				if ( 0 === strpos( $path, 'a/' ) || 0 === strpos( $path, 'b/' ) ) {
+					$path = substr( $path, 2 );
+				}
+				$paths[] = $path;
+			}
+		}
+
+		return $paths;
 	}
 
 	private function commit_request_metadata( $body ) {

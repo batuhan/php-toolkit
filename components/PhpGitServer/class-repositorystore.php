@@ -2032,6 +2032,35 @@ class RepositoryStore {
 		return null;
 	}
 
+	public function lfs_lock_conflict_for_paths( $id, $owner, $paths ) {
+		if ( empty( $paths ) ) {
+			return null;
+		}
+		$metadata = $this->read_metadata( $id );
+		$owner = $this->normalize_lfs_lock_owner( $owner );
+		$changed_paths = array();
+		foreach ( $paths as $path ) {
+			$path = trim( (string) $path, '/' );
+			if ( '' !== $path ) {
+				$changed_paths[ $path ] = true;
+			}
+		}
+		if ( empty( $changed_paths ) ) {
+			return null;
+		}
+		foreach ( $this->lfs_locks_from_metadata( $metadata ) as $lock ) {
+			if ( ( $lock['owner']['name'] ?? '' ) === $owner ) {
+				continue;
+			}
+			$path = (string) ( $lock['path'] ?? '' );
+			if ( isset( $changed_paths[ $path ] ) ) {
+				return $lock;
+			}
+		}
+
+		return null;
+	}
+
 	public function mark_import_archival_queued( $id, $details = array() ) {
 		$metadata = $this->read_metadata( $id );
 		$metadata['import_archival'] = array(
