@@ -5,7 +5,7 @@ use WordPress\PhpGitServer\Client;
 use WordPress\PhpGitServer\HttpApiServer;
 use WordPress\PhpGitServer\RepositoryStore;
 
-class PhpGitServerRepositoryStoreTest extends TestCase {
+class RepositoryStoreTest extends TestCase {
 	public function test_create_repo_and_commit_file() {
 		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
 		$store = new RepositoryStore( $root );

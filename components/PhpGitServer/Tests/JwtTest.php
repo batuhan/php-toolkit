@@ -4,7 +4,7 @@ use PHPUnit\Framework\TestCase;
 use WordPress\PhpGitServer\Jwt;
 use WordPress\PhpGitServer\PhpGitServerException;
 
-class PhpGitServerJwtTest extends TestCase {
+class JwtTest extends TestCase {
 	public function test_rs256_round_trip() {
 		list( $private_key, $public_key ) = $this->rsa_key_pair();
 
