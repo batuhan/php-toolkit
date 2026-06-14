@@ -511,6 +511,25 @@ json_array_length() {
 	'
 }
 
+register_signing_key() {
+	local label="$1"
+	local public_key="$2"
+	dc exec -T -e SIGNING_KEY_LABEL="$label" -e SIGNING_PUBLIC_KEY="$public_key" app sh -lc 'cd /workspace/apps/php-git-server && php -r '\''
+		require "vendor/autoload.php";
+		$config = \PhpGitServer\Config::fromEnvironment();
+		$db = new \PhpGitServer\Db\Database($config);
+		$db->migrate();
+		$keys = new \PhpGitServer\Auth\SigningKeyRepository($db);
+		try {
+			$keys->create((string) getenv("SIGNING_KEY_LABEL"), (string) getenv("SIGNING_PUBLIC_KEY"));
+		} catch (\PDOException $e) {
+			if ($e->getCode() !== "23000") {
+				throw $e;
+			}
+		}
+	'\'''
+}
+
 repo_metadata_value() {
 	local repo="$1"
 	local field="$2"
@@ -673,6 +692,7 @@ grep -q 'admin_csrf_invalid' "$tmp_root/response.txt"
 grep -qi 'Location: /admin' "$admin_headers"
 [[ "$(curl -sS -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin")" == "200" ]]
 grep -q 'Create Git key' "$tmp_root/response.txt"
+grep -q 'Add signing key' "$tmp_root/response.txt"
 admin_csrf="$(html_attr_value _csrf < "$tmp_root/response.txt")"
 : > "$admin_headers"
 [[ "$(curl -sS -D "$admin_headers" -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin/unknown")" == "404" ]]
@@ -684,7 +704,11 @@ if grep -q 'Create Git key' "$tmp_root/response.txt"; then
 fi
 [[ "$(status_code "$base_url/admin/tokens" -b "$admin_cookie")" == "404" ]]
 grep -q 'admin_not_found' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/admin/signing-keys" -b "$admin_cookie")" == "404" ]]
+grep -q 'admin_not_found' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/admin/tokens" -b "$admin_cookie" -c "$admin_cookie" -X POST -d 'label=blocked&repo_pattern=e2e/*&scopes=git:read&ttl_hours=1')" == "400" ]]
+grep -q 'admin_csrf_invalid' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/admin/signing-keys" -b "$admin_cookie" -c "$admin_cookie" -X POST -d 'label=blocked&public_key=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEbogus blocked')" == "400" ]]
 grep -q 'admin_csrf_invalid' "$tmp_root/response.txt"
 [[ "$(curl -sS -D "$admin_headers" -b "$admin_cookie" -c "$admin_cookie" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/admin/tokens" -X POST --data-urlencode "_csrf=$admin_csrf" --data-urlencode 'label=admin verifier' --data-urlencode 'repo_pattern=e2e/*' --data-urlencode 'scopes=git:read' --data-urlencode 'ttl_hours=1')" == "303" ]]
 grep -qi 'Location: /admin' "$admin_headers"
@@ -953,17 +977,42 @@ grep -q 'forbidden service' "$tmp_root/response.txt"
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
 	-d "{\"repo\":\"$repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600,\"refPolicies\":[{\"pattern\":\"main\",\"ops\":[\"no-push\"]}]}")" == "200" ]]
-protected_jwt="$(json_value token < "$tmp_root/response.txt")"
+protected_remote_url="$(json_value authenticated_remote_url < "$tmp_root/response.txt")"
 cd "$push_repo"
 printf 'blocked by policy\n' >> README.md
 git add README.md
 git commit -m 'blocked policy commit' >/dev/null
-git remote add protected "${base_url/http:\/\//http:\/\/t:$protected_jwt@}/$repo_id"
+git remote add protected "$protected_remote_url"
 if GIT_TERMINAL_PROMPT=0 git push protected main >"$tmp_root/protected-push.log" 2>&1; then
 	echo "protected push unexpectedly succeeded" >&2
 	exit 1
 fi
 grep -q 'ref policy rejected push' "$tmp_root/protected-push.log"
+
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600,\"refPolicies\":[{\"pattern\":\"main\",\"ops\":[\"verify-sig\"]}]}")" == "200" ]]
+verify_sig_remote_url="$(json_value authenticated_remote_url < "$tmp_root/response.txt")"
+git remote add verify-sig "$verify_sig_remote_url"
+if GIT_TERMINAL_PROMPT=0 git push verify-sig main >"$tmp_root/verify-sig-push.log" 2>&1; then
+	echo "verify-sig push unexpectedly accepted an unsigned commit" >&2
+	exit 1
+fi
+grep -q 'signature verification failed' "$tmp_root/verify-sig-push.log"
+ssh-keygen -q -t ed25519 -N '' -C "verify-sig-$repo_id" -f "$tmp_root/verify-sig-key"
+register_signing_key "happy path verify-sig" "$(cat "$tmp_root/verify-sig-key.pub")"
+git fetch origin main >/dev/null
+git reset --hard origin/main >/dev/null
+git config gpg.format ssh
+git config user.signingkey "$tmp_root/verify-sig-key"
+printf 'signed policy ok\n' > SIGNED_POLICY.md
+git add SIGNED_POLICY.md
+git commit -S -m 'signed policy commit' >/dev/null
+GIT_TERMINAL_PROMPT=0 git push verify-sig main >/dev/null
+GIT_TERMINAL_PROMPT=0 git ls-remote origin refs/heads/main > "$tmp_root/verify-sig-refs.txt"
+grep -q "$(git rev-parse HEAD)[[:space:]]refs/heads/main" "$tmp_root/verify-sig-refs.txt"
 
 git remote add ephemeral "${base_url/http:\/\//http:\/\/auth:$key@}/$repo_id+ephemeral.git"
 GIT_TERMINAL_PROMPT=0 git push ephemeral HEAD:refs/heads/scratch-git >/dev/null
@@ -1135,6 +1184,13 @@ commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 	-H 'Content-Type: application/json' \
 	-d '{"targetBranch":"main","commitMessage":"blocked by request policy","files":[{"path":"blocked-request-policy.txt","content":"no"}],"author":{"name":"Codex","email":"codex@example.test"},"refPolicies":[{"pattern":"main","ops":["no-push"]}]}')" == "403" ]]
 grep -q 'ref policy rejected push' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"main","commitMessage":"blocked by unsigned policy","files":[{"path":"blocked-unsigned-policy.txt","content":"no"}],"author":{"name":"Codex","email":"codex@example.test"},"refPolicies":[{"pattern":"main","ops":["verify-sig"]}]}')" == "403" ]]
+grep -q 'signature verification failed' "$tmp_root/response.txt"
 
 file_header_branch="file-header-parity"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \

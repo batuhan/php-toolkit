@@ -6,6 +6,7 @@ namespace PhpGitServer;
 
 use PhpGitServer\Auth\JwtIssuer;
 use PhpGitServer\Auth\RepoPattern;
+use PhpGitServer\Auth\SigningKeyRepository;
 use PhpGitServer\Auth\TokenRepository;
 use PhpGitServer\Db\Database;
 use PhpGitServer\Repo\RepoService;
@@ -18,6 +19,7 @@ use WordPress\HttpServer\Response\BufferingResponseWriter;
 
 final class App {
 	private TokenRepository $tokens;
+	private SigningKeyRepository $signingKeys;
 	private RepoService $repos;
 	private JwtIssuer $jwt;
 
@@ -26,6 +28,7 @@ final class App {
 		private readonly Database $db
 	) {
 		$this->tokens = new TokenRepository($db);
+		$this->signingKeys = new SigningKeyRepository($db);
 		$this->jwt = new JwtIssuer($config);
 		$this->repos = new RepoService($config, $db, $this->jwt);
 	}
@@ -104,6 +107,18 @@ final class App {
 				$this->redirect('/admin');
 				return;
 			}
+			if ($path === '/admin/signing-keys' && $method === 'POST') {
+				$this->requireAdminCsrf();
+				$this->adminCreateSigningKey();
+				return;
+			}
+			if ($path === '/admin/signing-keys/revoke' && $method === 'POST') {
+				$this->requireAdminCsrf();
+				$this->signingKeys->revoke((int) ($_POST['id'] ?? 0));
+				$this->flash('Signing key revoked.');
+				$this->redirect('/admin');
+				return;
+			}
 			if ($path === '/admin/repos' && $method === 'POST') {
 				$this->requireAdminCsrf();
 				$this->adminCreateRepo();
@@ -140,6 +155,7 @@ final class App {
 			[
 				'public_keys' => [$this->jwt->publicKey()],
 				'allow_unverified_tokens' => false,
+				'signing_keys_provider' => fn(): array => $this->signingKeys->activePublicKeys(),
 			]
 		);
 		$server->handle_request($request, new BufferingResponseWriter());
@@ -203,6 +219,7 @@ final class App {
 			[
 				'public_keys' => [$this->jwt->publicKey()],
 				'allow_unverified_tokens' => false,
+				'signing_keys_provider' => fn(): array => $this->signingKeys->activePublicKeys(),
 			]
 		);
 		$server->handle_request($request, new BufferingResponseWriter());
@@ -252,6 +269,15 @@ final class App {
 		);
 		$remote = $this->repos->remoteFor((string) ($created['id'] ?? $created['repo_id']), ['git:read', 'git:write'], 3600, [], $this->requestBaseUrl());
 		$this->flash('Created repo <code>' . $this->e((string) ($created['id'] ?? $created['repo_id'])) . '</code>. Remote: <code>' . $this->e($remote['authenticated_remote_url']) . '</code>');
+		$this->redirect('/admin');
+	}
+
+	private function adminCreateSigningKey(): void {
+		$created = $this->signingKeys->create(
+			trim((string) ($_POST['label'] ?? 'signing key')),
+			(string) ($_POST['public_key'] ?? '')
+		);
+		$this->flash('Created ' . $this->e((string) $created['key_type']) . ' signing key <code>' . $this->e((string) $created['label']) . '</code>.');
 		$this->redirect('/admin');
 	}
 
@@ -367,10 +393,15 @@ final class App {
 	private function adminDashboard(): void {
 		$tokens = $this->tokens->list();
 		$repos = $this->repos->list();
+		$signingKeys = $this->signingKeys->list();
 		$csrfField = $this->csrfField();
 		$tokenRows = '';
 		foreach ($tokens as $token) {
 			$tokenRows .= '<tr><td>' . $this->e((string) $token['label']) . '</td><td><code>' . $this->e((string) $token['repo_pattern']) . '</code></td><td>' . $this->e((string) $token['scopes_json']) . '</td><td>' . $this->e((string) ($token['expires_at'] ?? 'never')) . '</td><td>' . ($token['revoked_at'] ? 'revoked' : '<form method="post" action="/admin/tokens/revoke">' . $csrfField . '<input type="hidden" name="id" value="' . (int) $token['id'] . '"><button>Revoke</button></form>') . '</td></tr>';
+		}
+		$signingKeyRows = '';
+		foreach ($signingKeys as $key) {
+			$signingKeyRows .= '<tr><td>' . $this->e((string) $key['label']) . '</td><td>' . $this->e((string) $key['key_type']) . '</td><td><code>' . $this->e(substr((string) $key['fingerprint'], 0, 16)) . '</code></td><td>' . $this->e((string) $key['created_at']) . '</td><td>' . ($key['revoked_at'] ? 'revoked' : '<form method="post" action="/admin/signing-keys/revoke">' . $csrfField . '<input type="hidden" name="id" value="' . (int) $key['id'] . '"><button>Revoke</button></form>') . '</td></tr>';
 		}
 		$repoRows = '';
 		foreach ($repos as $repo) {
@@ -398,9 +429,18 @@ final class App {
 					<label>Default branch <input name="default_branch" value="main"></label>
 					<button>Create repo</button>
 				</form>
+				<form method="post" action="/admin/signing-keys" class="panel">
+					' . $this->csrfField() . '
+					<h2>Add signing key</h2>
+					<label>Label <input name="label" value="release key"></label>
+					<label>Public key <textarea name="public_key" rows="7"></textarea></label>
+					<button>Add key</button>
+				</form>
 			</section>
 			<h2>Git keys</h2>
 			<table><thead><tr><th>Label</th><th>Pattern</th><th>Scopes</th><th>Expires</th><th></th></tr></thead><tbody>' . $tokenRows . '</tbody></table>
+			<h2>Signing keys</h2>
+			<table><thead><tr><th>Label</th><th>Type</th><th>Fingerprint</th><th>Created</th><th></th></tr></thead><tbody>' . $signingKeyRows . '</tbody></table>
 			<h2>Repositories</h2>
 			<table><thead><tr><th>ID</th><th>Default branch</th><th>Remote</th></tr></thead><tbody>' . $repoRows . '</tbody></table>
 		');
@@ -421,6 +461,8 @@ final class App {
 			'/admin/logout',
 			'/admin/tokens',
 			'/admin/tokens/revoke',
+			'/admin/signing-keys',
+			'/admin/signing-keys/revoke',
 			'/admin/repos' => $method === 'POST',
 			default => false,
 		};
@@ -718,7 +760,7 @@ final class App {
 		echo '<!doctype html><html><head><meta charset="utf-8"><title>' . $this->e($title) . '</title><style>
 			body{font-family:system-ui,sans-serif;margin:32px;background:#f6f7f9;color:#20242a}
 			.top{display:flex;justify-content:space-between;margin-bottom:20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
-			.panel{background:white;border:1px solid #d9dde3;border-radius:8px;padding:18px}label{display:block;margin:10px 0}input{width:100%;box-sizing:border-box;padding:9px;border:1px solid #b8c0cc;border-radius:6px}
+			.panel{background:white;border:1px solid #d9dde3;border-radius:8px;padding:18px}label{display:block;margin:10px 0}input,textarea{width:100%;box-sizing:border-box;padding:9px;border:1px solid #b8c0cc;border-radius:6px}
 			button{padding:8px 12px;border:1px solid #1f5eff;background:#1f5eff;color:white;border-radius:6px}table{width:100%;border-collapse:collapse;background:white;margin:12px 0 28px}
 			th,td{text-align:left;border-bottom:1px solid #e1e5ea;padding:9px;vertical-align:top}code{word-break:break-all}.flash{background:#e8f5ec;border:1px solid #97d2a7;padding:12px;border-radius:6px}.error{background:#ffe8e8;padding:12px}
 		</style></head><body>' . $body . '</body></html>';

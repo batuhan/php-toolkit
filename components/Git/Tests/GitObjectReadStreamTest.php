@@ -61,6 +61,20 @@ class GitObjectReadStreamTest extends TestCase {
 		$this->assertEquals( '1234567890', $commit->tree );
 	}
 
+	public function testAsCommitWithMultilineSignature() {
+		$signature    = "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgZmFrZS1zaWduYXR1cmUt\nYnl0ZXMAAAAGc2hhNTEyAAAAUwAAAAtzc2gtZWQyNTUxOQAAAEA=\n-----END SSH SIGNATURE-----";
+		$uncompressed = "tree 1234567890\nauthor John Doe <john@example.com> 1234567890 +0000\ncommitter John Doe <john@example.com> 1234567890 +0000\ngpgsig " . str_replace( "\n", "\n ", $signature ) . "\n\nSigned commit";
+		$header       = 'commit ' . strlen( $uncompressed ) . "\x00";
+		$content      = gzdeflate( $header . $uncompressed, - 1, ZLIB_ENCODING_DEFLATE );
+		$reader       = new GitObjectDecoder( new MemoryPipe( $content ) );
+
+		$reader->read_header();
+		$commit = $reader->as_commit();
+		$this->assertEquals( '1234567890', $commit->tree );
+		$this->assertEquals( $signature, $commit->gpgsig );
+		$this->assertEquals( 'Signed commit', $commit->message );
+	}
+
 	public function testAsTree() {
 		$uncompressed = "100644 README.md\x00" . str_repeat( 'a', 20 ) . "100644 test.txt\x00" . str_repeat( 'b', 20 );
 		$header       = 'tree ' . strlen( $uncompressed ) . "\x00";

@@ -51,5 +51,16 @@ final class Database {
 				updated_at DATETIME NOT NULL
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
 		);
+		$pdo->exec(
+			'CREATE TABLE IF NOT EXISTS signing_keys (
+				id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+				label VARCHAR(191) NOT NULL,
+				key_type VARCHAR(32) NOT NULL,
+				public_key TEXT NOT NULL,
+				fingerprint CHAR(64) NOT NULL UNIQUE,
+				created_at DATETIME NOT NULL,
+				revoked_at DATETIME NULL
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+		);
 	}
 }

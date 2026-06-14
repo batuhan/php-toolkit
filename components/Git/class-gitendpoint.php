@@ -527,6 +527,13 @@ class GitEndpoint {
 
 				return false;
 			}
+
+			$validation_error = $this->validate_push_commands( $commands );
+			if ( $validation_error ) {
+				$git_response->append_error_packet_line( $validation_error );
+				$git_response->append_error_packet_line( '0000' );
+				return false;
+			}
 		}
 
 		$git_response->append_sideband_packet_line( "unpack ok\n" );

@@ -18,6 +18,8 @@ class HttpApiServer {
 			array(
 				'public_keys'             => array(),
 				'allow_unverified_tokens' => false,
+				'signing_keys'            => array(),
+				'signing_keys_provider'   => null,
 			),
 			$options
 		);
@@ -641,12 +643,12 @@ class HttpApiServer {
 			$this->store->get_repo( $repo_id ),
 			array(
 				'ref_namespace_prefix' => 'ephemeral' === $namespace ? 'refs/ephemeral/heads' : null,
-				'ref_update_validator' => function ( $ref_name, $old_oid, $new_oid, $repository ) use ( $claims, $namespace ) {
+				'ref_update_validator' => function ( $ref_name, $old_oid, $new_oid, $repository ) use ( $claims, $namespace, $repo_id ) {
 					$policy_ref = $ref_name;
 					if ( 'ephemeral' === $namespace && 0 === strpos( $ref_name, 'refs/heads/' ) ) {
 						$policy_ref = 'refs/ephemeral/heads/' . substr( $ref_name, strlen( 'refs/heads/' ) );
 					}
-					return $this->validate_ref_update_policy( $claims, $policy_ref, $old_oid, $new_oid, $repository );
+					return $this->validate_ref_update_policy( $claims, $policy_ref, $old_oid, $new_oid, $repository, $repo_id );
 				},
 			)
 		);
@@ -1072,7 +1074,7 @@ class HttpApiServer {
 		return $name . '-' . substr( $sha, 0, 12 ) . '.tar.gz';
 	}
 
-	private function validate_ref_update_policy( $claims, $ref_name, $old_oid, $new_oid, $repository ) {
+	private function validate_ref_update_policy( $claims, $ref_name, $old_oid, $new_oid, $repository, $repo_id = null ) {
 		$policies = $claims['refPolicies'] ?? $claims['ref_policies'] ?? array();
 		$policy   = $this->matching_ref_policy( $policies, $ref_name );
 		if ( null === $policy ) {
@@ -1083,7 +1085,13 @@ class HttpApiServer {
 			return 'ref policy rejected push';
 		}
 		if ( in_array( 'verify-sig', $ops, true ) ) {
-			return 'ref policy verify-sig is not supported';
+			if ( null === $repo_id || null === $new_oid ) {
+				return 'signature verification failed';
+			}
+			$result = $this->store->verify_introduced_commit_signatures( $repo_id, $old_oid, $new_oid, $this->signing_keys() );
+			if ( ! ( $result['ok'] ?? false ) ) {
+				return 'signature verification failed';
+			}
 		}
 		if ( in_array( 'no-force-push', $ops, true ) && null !== $old_oid && null !== $new_oid && ! $this->is_fast_forward_update( $repository, $old_oid, $new_oid ) ) {
 			return 'ref policy rejected non-fast-forward update';
@@ -1107,10 +1115,21 @@ class HttpApiServer {
 	}
 
 	private function enforce_ref_policy( $claims, $repo, $ref_name, $old_oid = null, $new_oid = null ) {
-		$error = $this->validate_ref_update_policy( $claims, $ref_name, $old_oid, $new_oid, $this->store->get_repo( $repo ) );
+		$error = $this->validate_ref_update_policy( $claims, $ref_name, $old_oid, $new_oid, $this->store->get_repo( $repo ), $repo );
 		if ( $error ) {
 			throw new ApiError( $error, 403 );
 		}
+	}
+
+	private function signing_keys() {
+		$provider = $this->options['signing_keys_provider'] ?? null;
+		if ( is_callable( $provider ) ) {
+			$keys = call_user_func( $provider );
+			return is_array( $keys ) ? $keys : array();
+		}
+		$keys = $this->options['signing_keys'] ?? array();
+
+		return is_array( $keys ) ? $keys : array();
 	}
 
 	private function enforce_ref_policy_for_payload( $claims, $payload, $repo, $ref_name, $old_oid = null, $new_oid = null ) {

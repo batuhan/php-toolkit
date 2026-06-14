@@ -44,6 +44,7 @@ class CommitParser {
 		}
 		$offset    = 0;
 		$bytes_len = strlen( $this->bytes );
+		$last_type = null;
 
 		while ( $offset < $bytes_len ) {
 			// Find length of line.
@@ -61,6 +62,15 @@ class CommitParser {
 				$this->bytes           = '';
 
 				return true;
+			}
+
+			if ( isset( $line[0] ) && ' ' === $line[0] ) {
+				if ( null === $last_type || ! property_exists( $this->commit, $last_type ) ) {
+					throw new GitException( 'Unexpected continuation line in commit object' );
+				}
+				$this->commit->$last_type .= "\n" . substr( $line, 1 );
+				$offset += $line_len + 1;
+				continue;
 			}
 
 			$type_len = strcspn( $line, ' ' );
@@ -82,6 +92,7 @@ class CommitParser {
 			} else {
 				throw new GitException( 'Unrecognized commit field: ' . $type );
 			}
+			$last_type = $type;
 
 			$offset += $line_len + 1;
 		}

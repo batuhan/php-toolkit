@@ -1078,6 +1078,58 @@ class RepositoryStore {
 		return $this->structured_commit_write_response( $repo, $branch, $old_sha, $sha, 0, null );
 	}
 
+	public function verify_introduced_commit_signatures( $id, $old_oid, $new_oid, $signing_keys ) {
+		if ( Commit::is_null_hash( $new_oid ) ) {
+			return array(
+				'ok'      => true,
+				'checked' => 0,
+			);
+		}
+		if ( ! is_array( $signing_keys ) || empty( $signing_keys ) ) {
+			return array(
+				'ok'     => false,
+				'reason' => 'no registered signing keys',
+			);
+		}
+		$repo = $this->get_repo( $id );
+		$commits = $this->introduced_commits( $repo, $old_oid, $new_oid );
+		if ( empty( $commits ) ) {
+			return array(
+				'ok'      => true,
+				'checked' => 0,
+			);
+		}
+		$workspace = $this->temporary_directory( 'pgs-signatures-' );
+		try {
+			$context = $this->signature_verification_context( $workspace, $signing_keys );
+			foreach ( $commits as $commit ) {
+				$result = $this->run_process(
+					array_merge(
+						array( 'git' ),
+						$context['git_args'],
+						array( '--git-dir', $this->repo_path( $id ) . '/git', 'verify-commit', '--raw', $commit )
+					),
+					$workspace,
+					$context['env']
+				);
+				if ( 0 !== $result['exit_code'] ) {
+					return array(
+						'ok'     => false,
+						'reason' => 'verify-sig denied at ' . $commit,
+						'stderr' => $result['stderr'],
+					);
+				}
+			}
+
+			return array(
+				'ok'      => true,
+				'checked' => count( $commits ),
+			);
+		} finally {
+			$this->remove_directory( $workspace );
+		}
+	}
+
 	private function branch_tip_or_null( GitRepository $repo, $ref ) {
 		try {
 			return $repo->get_branch_tip( $ref );
@@ -1086,6 +1138,152 @@ class RepositoryStore {
 
 			return Commit::NULL_HASH;
 		}
+	}
+
+	private function introduced_commits( GitRepository $repo, $old_oid, $new_oid ) {
+		$protected = array();
+		if ( ! Commit::is_null_hash( $old_oid ) && $repo->has_object( $old_oid ) ) {
+			$protected[ $old_oid ] = true;
+			foreach ( $repo->get_ancestors_hashes( array( 'commit_hash' => $old_oid, 'on_missing' => 'return-early' ) ) as $ancestor ) {
+				$protected[ $ancestor ] = true;
+			}
+		}
+
+		$introduced = array();
+		$visited    = array();
+		$queue      = array( $new_oid );
+		while ( ! empty( $queue ) ) {
+			$sha = array_pop( $queue );
+			if ( isset( $visited[ $sha ] ) || isset( $protected[ $sha ] ) || Commit::is_null_hash( $sha ) ) {
+				continue;
+			}
+			$visited[ $sha ] = true;
+			if ( ! $repo->has_object( $sha ) ) {
+				continue;
+			}
+			$commit = $repo->read_object( $sha )->as_commit();
+			$introduced[] = $sha;
+			foreach ( $commit->parents as $parent ) {
+				$queue[] = $parent;
+			}
+		}
+
+		return $introduced;
+	}
+
+	private function signature_verification_context( $workspace, $signing_keys ) {
+		$git_args = array();
+		$env      = array();
+		$openpgp_keys = array();
+		$ssh_keys = array();
+		foreach ( $signing_keys as $key ) {
+			$type = is_array( $key ) ? ( $key['type'] ?? $key['key_type'] ?? '' ) : '';
+			$value = is_array( $key ) ? trim( (string) ( $key['public_key'] ?? $key['key'] ?? '' ) ) : trim( (string) $key );
+			if ( '' === $value ) {
+				continue;
+			}
+			if ( 'ssh' === $type || preg_match( '/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-|sk-ssh-|sk-ecdsa-)/', $value ) ) {
+				$ssh_keys[] = $value;
+			} else {
+				$openpgp_keys[] = $value;
+			}
+		}
+		if ( ! empty( $openpgp_keys ) ) {
+			$gnupg_home = $workspace . '/gnupg';
+			$this->ensure_dir( $gnupg_home );
+			chmod( $gnupg_home, 0700 );
+			$keyring_path = $workspace . '/openpgp-public-keys.asc';
+			file_put_contents( $keyring_path, implode( "\n", $openpgp_keys ) . "\n" );
+			$import = $this->run_process( array( 'gpg', '--batch', '--homedir', $gnupg_home, '--import', $keyring_path ), $workspace, array() );
+			if ( 0 !== $import['exit_code'] ) {
+				throw new ApiError( 'could not import signing keys', 500 );
+			}
+			$git_args[] = '-c';
+			$git_args[] = 'gpg.program=gpg';
+			$env['GNUPGHOME'] = $gnupg_home;
+		}
+		if ( ! empty( $ssh_keys ) ) {
+			$allowed_signers = $workspace . '/allowed-signers';
+			$lines = array();
+			foreach ( $ssh_keys as $key ) {
+				$lines[] = '* ' . $key;
+			}
+			file_put_contents( $allowed_signers, implode( "\n", $lines ) . "\n" );
+			$git_args[] = '-c';
+			$git_args[] = 'gpg.ssh.allowedSignersFile=' . $allowed_signers;
+		}
+
+		return array(
+			'git_args' => $git_args,
+			'env'      => $env,
+		);
+	}
+
+	private function temporary_directory( $prefix ) {
+		$base = rtrim( sys_get_temp_dir(), '/\\' );
+		for ( $i = 0; $i < 20; ++$i ) {
+			$path = $base . '/' . $prefix . bin2hex( random_bytes( 8 ) );
+			if ( mkdir( $path, 0700 ) ) {
+				return $path;
+			}
+		}
+
+		throw new ApiError( 'could not create temporary directory', 500 );
+	}
+
+	private function run_process( $command, $cwd, $env ) {
+		$descriptor_spec = array(
+			0 => array( 'pipe', 'r' ),
+			1 => array( 'pipe', 'w' ),
+			2 => array( 'pipe', 'w' ),
+		);
+		$process_env = null;
+		if ( is_array( $env ) && ! empty( $env ) ) {
+			$process_env = $env;
+			foreach ( array( 'PATH', 'HOME', 'LANG', 'LC_ALL' ) as $name ) {
+				$value = getenv( $name );
+				if ( false !== $value && ! array_key_exists( $name, $process_env ) ) {
+					$process_env[ $name ] = $value;
+				}
+			}
+		}
+		$process = proc_open( $command, $descriptor_spec, $pipes, $cwd, $process_env );
+		if ( ! is_resource( $process ) ) {
+			throw new ApiError( 'could not start signature verification process', 500 );
+		}
+		fclose( $pipes[0] );
+		$stdout = stream_get_contents( $pipes[1] );
+		fclose( $pipes[1] );
+		$stderr = stream_get_contents( $pipes[2] );
+		fclose( $pipes[2] );
+
+		return array(
+			'exit_code' => proc_close( $process ),
+			'stdout'    => is_string( $stdout ) ? $stdout : '',
+			'stderr'    => is_string( $stderr ) ? $stderr : '',
+		);
+	}
+
+	private function remove_directory( $path ) {
+		if ( ! is_dir( $path ) ) {
+			return;
+		}
+		$items = scandir( $path );
+		if ( false === $items ) {
+			return;
+		}
+		foreach ( $items as $item ) {
+			if ( '.' === $item || '..' === $item ) {
+				continue;
+			}
+			$child = $path . '/' . $item;
+			if ( is_dir( $child ) && ! is_link( $child ) ) {
+				$this->remove_directory( $child );
+			} else {
+				unlink( $child );
+			}
+		}
+		rmdir( $path );
 	}
 
 	private function structured_commit_write_response( GitRepository $repo, $branch, $old_sha, $new_sha, $pack_bytes, $blob_count = null ) {
