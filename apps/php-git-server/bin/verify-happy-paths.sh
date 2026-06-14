@@ -22,6 +22,7 @@ sdk_create_repo_id="e2e/sdk-create-$(date +%s)-$$"
 sdk_fork_repo_id="e2e/sdk-fork-$(date +%s)-$$"
 jwt_create_repo_id="e2e/jwt-create-$(date +%s)-$$"
 forwarded_repo_id="e2e/forwarded-$(date +%s)-$$"
+rfc_forwarded_repo_id="e2e/rfc-forwarded-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
 api_coverage_file="$tmp_root/api-coverage.txt"
 api_response_file="$tmp_root/api-responses.txt"
@@ -797,6 +798,29 @@ forwarded_create_token="$(
 [[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$forwarded_repo_id" ]]
 [[ "$(json_value http_url < "$tmp_root/response.txt")" == "https://git.example.test:8443/git/$forwarded_repo_id" ]]
 [[ "$(status_code "$base_url/api/repos/$forwarded_repo_id" -X DELETE -H "Authorization: Bearer $forwarded_create_token")" == "200" ]]
+
+rfc_forwarded_create_token="$(
+	dc exec -T -e PHP_GIT_SERVER_CREATE_REPO="$rfc_forwarded_repo_id" app php -r '
+		require "vendor/autoload.php";
+		$config = PhpGitServer\Config::fromEnvironment();
+		$client = new WordPress\PhpGitServer\Client([
+			"name" => "php-git-server",
+			"key" => (string) file_get_contents($config->jwtPrivateKeyFile),
+			"baseUrl" => "http://127.0.0.1/api",
+		]);
+		echo $client->generate_jwt(getenv("PHP_GIT_SERVER_CREATE_REPO"), ["repo:write", "git:read"], 3600), PHP_EOL;
+	'
+)"
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $rfc_forwarded_create_token" \
+	-H 'Content-Type: application/json' \
+	-H 'Forwarded: for=127.0.0.1; proto=https; host=git.example.test:8443' \
+	-H 'X-Forwarded-Prefix: /git' \
+	-d '{"default_branch":"main"}')" == "200" ]]
+[[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$rfc_forwarded_repo_id" ]]
+[[ "$(json_value http_url < "$tmp_root/response.txt")" == "https://git.example.test:8443/git/$rfc_forwarded_repo_id" ]]
+[[ "$(status_code "$base_url/api/repos/$rfc_forwarded_repo_id" -X DELETE -H "Authorization: Bearer $rfc_forwarded_create_token")" == "200" ]]
 
 key="$(
 	dc exec -T app php -r '
