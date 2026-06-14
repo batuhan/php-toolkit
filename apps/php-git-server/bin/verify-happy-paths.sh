@@ -348,6 +348,21 @@ verify_api_response_body_contracts() {
 		$excluded = array();
 
 		$failures = array();
+		$selfTestErrors = validate_schema(
+			array(),
+			array(
+				"type" => "object",
+				"required" => array("id"),
+				"properties" => array(
+					"id" => array("type" => "string"),
+				),
+			),
+			"$"
+		);
+		if (!in_array("$.id is required", $selfTestErrors, true)) {
+			$failures[] = "response schema validator self-test failed to reject an empty object missing a required field";
+		}
+
 		$lineNumber = 0;
 		while (($line = fgets(STDIN)) !== false) {
 			++$lineNumber;
@@ -408,14 +423,17 @@ verify_api_response_body_contracts() {
 					$errors[] = $path . " does not match pattern";
 				}
 			}
-			if (is_array($value) && array_is_list($value)) {
+			$isObjectSchema = $type === "object" || (is_array($type) && in_array("object", $type, true));
+			if (is_array($value) && array_is_list($value) && !$isObjectSchema) {
 				$itemSchema = $schema["items"] ?? null;
 				if (is_array($itemSchema)) {
 					foreach ($value as $index => $item) {
 						$errors = array_merge($errors, validate_schema($item, $itemSchema, $path . "[" . $index . "]"));
 					}
 				}
-			} elseif (is_array($value)) {
+				return $errors;
+			}
+			if (is_array($value)) {
 				$properties = is_array($schema["properties"] ?? null) ? $schema["properties"] : array();
 				foreach (($schema["required"] ?? array()) as $required) {
 					if (!array_key_exists($required, $value)) {
