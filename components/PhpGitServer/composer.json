@@ -11,7 +11,7 @@
         "jwt"
     ],
     "require": {
-        "php": ">=7.2",
+        "php": ">=8.4",
         "wp-php-toolkit/git": "^0.9",
         "wp-php-toolkit/http-server": "^0.9",
         "wp-php-toolkit/http-client": "^0.9",
