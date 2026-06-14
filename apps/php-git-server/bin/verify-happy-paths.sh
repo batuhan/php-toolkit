@@ -913,6 +913,22 @@ grep -q 'repo_not_allowed_by_key_pattern' "$tmp_root/response.txt"
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value message < "$tmp_root/response.txt")" == "repo_not_allowed_by_key_pattern" ]]
 
+no_exp_token="$(
+	dc exec -T -e PHP_GIT_SERVER_REPO="$repo_id" app php -r '
+		require "vendor/autoload.php";
+		$config = PhpGitServer\Config::fromEnvironment();
+		echo WordPress\PhpGitServer\Jwt::sign([
+			"iss" => "php-git-server",
+			"sub" => "no-exp-verifier",
+			"repo" => getenv("PHP_GIT_SERVER_REPO"),
+			"scopes" => ["git:read"],
+			"iat" => time(),
+		], (string) file_get_contents($config->jwtPrivateKeyFile)), PHP_EOL;
+	'
+)"
+[[ "$(status_code "$base_url/api/repos/$repo_id" -H "Authorization: Bearer $no_exp_token")" == "401" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "JWT exp claim is required" ]]
+
 : > "$git_headers"
 [[ "$(status_code "$base_url/$repo_id/info/refs?service=git-upload-pack" -D "$git_headers" -u "auth:$key")" == "200" ]]
 grep -qi '^Content-Type: application/x-git-upload-pack-advertisement' "$git_headers"

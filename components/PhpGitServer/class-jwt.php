@@ -74,6 +74,9 @@ class Jwt {
 
 	public static function validate_claims( $claims, $options = array() ) {
 		$now = $options['now'] ?? time();
+		if ( ( $options['require_exp'] ?? true ) && ! isset( $claims['exp'] ) ) {
+			throw new PhpGitServerException( 'JWT exp claim is required' );
+		}
 		if ( isset( $claims['exp'] ) && $claims['exp'] < $now ) {
 			throw new PhpGitServerException( 'JWT has expired' );
 		}
@@ -95,6 +98,9 @@ class Jwt {
 
 	public static function has_scope( $claims, $scope ) {
 		$scopes = $claims['scopes'] ?? array();
+		if ( ! is_array( $scopes ) ) {
+			throw new PhpGitServerException( 'JWT scopes claim must be an array' );
+		}
 		if ( 'git:read' === $scope && in_array( 'git:write', $scopes, true ) ) {
 			return true;
 		}

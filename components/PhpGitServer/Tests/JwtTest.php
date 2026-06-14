@@ -65,6 +65,7 @@ class PhpGitServerJwtTest extends TestCase {
 				'repo'   => 'demo/repo',
 				'scopes' => array( 'git:read' ),
 				'nbf'    => 1001,
+				'exp'    => 1060,
 			),
 			$private_key
 		);
@@ -80,6 +81,7 @@ class PhpGitServerJwtTest extends TestCase {
 			array(
 				'repo'   => 'demo/repo',
 				'scopes' => array( 'git:read' ),
+				'exp'    => time() + 60,
 			),
 			$private_key
 		);
@@ -95,6 +97,7 @@ class PhpGitServerJwtTest extends TestCase {
 			array(
 				'repo'   => 'demo/repo',
 				'scopes' => array( 'git:read' ),
+				'exp'    => time() + 60,
 			),
 			$private_key
 		);
@@ -102,6 +105,37 @@ class PhpGitServerJwtTest extends TestCase {
 		$this->expectException( PhpGitServerException::class );
 		$this->expectExceptionMessage( 'JWT does not include required scope' );
 		Jwt::verify( $token, $public_key, array( 'repo' => 'demo/repo', 'scope' => 'git:write' ) );
+	}
+
+	public function test_exp_claim_is_required() {
+		list( $private_key, $public_key ) = $this->rsa_key_pair();
+		$token = Jwt::sign(
+			array(
+				'repo'   => 'demo/repo',
+				'scopes' => array( 'git:read' ),
+			),
+			$private_key
+		);
+
+		$this->expectException( PhpGitServerException::class );
+		$this->expectExceptionMessage( 'JWT exp claim is required' );
+		Jwt::verify( $token, $public_key, array( 'repo' => 'demo/repo', 'scope' => 'git:read' ) );
+	}
+
+	public function test_scopes_claim_must_be_an_array() {
+		list( $private_key, $public_key ) = $this->rsa_key_pair();
+		$token = Jwt::sign(
+			array(
+				'repo'   => 'demo/repo',
+				'scopes' => 'git:read',
+				'exp'    => 1060,
+			),
+			$private_key
+		);
+
+		$this->expectException( PhpGitServerException::class );
+		$this->expectExceptionMessage( 'JWT scopes claim must be an array' );
+		Jwt::verify( $token, $public_key, array( 'repo' => 'demo/repo', 'scope' => 'git:read', 'now' => 1020 ) );
 	}
 
 	public function test_tampered_payload_is_rejected() {
