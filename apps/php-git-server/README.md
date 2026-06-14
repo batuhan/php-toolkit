@@ -13,7 +13,7 @@ Open `http://localhost:8080/admin` and sign in with `PHP_GIT_SERVER_ADMIN_PASSWO
 
 ## Git Key Flow
 
-1. Create a Git key in the admin with an allowed repo pattern such as `test/*`, `sandbox-`, or any other prefix ending in `*`.
+1. Create a Git key in the admin with an allowed repo pattern such as `test/*`, `tmp-*`, or any other prefix ending in `*`.
 2. Add an extensionless Git remote that uses username `auth`:
 
 ```bash
@@ -61,7 +61,15 @@ Git smart HTTP and LFS endpoints are served under extensionless `/{repo}` remote
 
 ## Verification
 
-Run the happy-path verifier from the repository root:
+Run the full verifier from the repository root:
+
+```bash
+apps/php-git-server/bin/verify-all.sh
+```
+
+It runs component syntax checks, PHPUnit, OpenAPI parity, naming history, diff hygiene, Git smart-HTTP compatibility, and the full happy-path verifier.
+
+Run only the happy-path verifier:
 
 ```bash
 apps/php-git-server/bin/verify-happy-paths.sh
