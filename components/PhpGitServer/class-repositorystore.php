@@ -128,6 +128,7 @@ class RepositoryStore {
 
 	public function list_repos( $options = array() ) {
 		$q      = strtolower( trim( (string) ( $options['q'] ?? '' ) ) );
+		$this->assert_limit_bounds( $options, 1, 100 );
 		$limit  = min( 100, max( 1, (int) ( $options['limit'] ?? 20 ) ) );
 		$cursor = $this->repo_cursor_offset( $options['cursor'] ?? '' );
 		$ids    = array();
@@ -459,6 +460,7 @@ class RepositoryStore {
 	}
 
 	public function list_files( $id, $options = array() ) {
+		$this->assert_limit_bounds( $options, 0, 5000 );
 		$repo = $this->get_repo( $id );
 		$ref  = $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
 		$path = trim( $options['path'] ?? '', '/' );
@@ -557,6 +559,7 @@ class RepositoryStore {
 	}
 
 	public function list_files_metadata( $id, $options = array() ) {
+		$this->assert_limit_bounds( $options, 0, 1000 );
 		$repo       = $this->get_repo( $id );
 		$files      = $this->list_files_recursive( $id, $options );
 		$ref        = $options['ref'] ?? $this->read_metadata( $id )['default_branch'];
@@ -581,6 +584,7 @@ class RepositoryStore {
 				'default' => 200,
 				'max'     => 1000,
 				'min'     => 0,
+				'enforce' => true,
 			)
 		);
 		$response['files']   = array_map(
@@ -3131,6 +3135,9 @@ class RepositoryStore {
 		$default_limit = (int) ( $limits['default'] ?? 20 );
 		$max_limit     = (int) ( $limits['max'] ?? 100 );
 		$min_limit     = (int) ( $limits['min'] ?? 1 );
+		if ( ! empty( $limits['enforce'] ) ) {
+			$this->assert_limit_bounds( $options, $min_limit, $max_limit );
+		}
 		$limit_value   = array_key_exists( 'limit', $options ) ? $options['limit'] : $default_limit;
 		$limit  = min( $max_limit, max( $min_limit, (int) $limit_value ) );
 		$cursor = $this->strict_cursor_offset( $items, $options['cursor'] ?? 0 );
@@ -3169,6 +3176,23 @@ class RepositoryStore {
 		return (string) $next;
 	}
 
+	private function assert_limit_bounds( $options, $min, $max ) {
+		if ( ! array_key_exists( 'limit', $options ) ) {
+			return;
+		}
+		$limit = $options['limit'];
+		if ( is_array( $limit ) || ! preg_match( '/^-?\d+$/', (string) $limit ) ) {
+			throw new ApiError( 'limit must be an integer', 400 );
+		}
+		$limit = (int) $limit;
+		if ( $limit < $min ) {
+			throw new ApiError( 'limit is below minimum ' . $min, 400 );
+		}
+		if ( $limit > $max ) {
+			throw new ApiError( 'limit is above maximum ' . $max, 400 );
+		}
+	}
+
 	private function files_response( $files, $ref, $options ) {
 		$response = $this->strict_paginate(
 			'files',
@@ -3178,6 +3202,7 @@ class RepositoryStore {
 				'default' => 1000,
 				'max'     => 5000,
 				'min'     => 0,
+				'enforce' => true,
 			)
 		);
 		$response['entries'] = array_map(

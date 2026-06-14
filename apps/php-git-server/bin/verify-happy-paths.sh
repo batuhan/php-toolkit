@@ -1244,6 +1244,10 @@ if [[ "$repo_next_cursor" =~ ^[0-9]+$ ]]; then
 fi
 [[ "$(status_code "$base_url/api/repos?q=e2e%2F&limit=1&cursor=$repo_next_cursor" -H "$auth_header")" == "200" ]]
 [[ "$(json_array_length repos < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(status_code "$base_url/api/repos?q=e2e%2F&limit=0" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "limit is below minimum 1" ]]
+[[ "$(status_code "$base_url/api/repos?q=e2e%2F&limit=101" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "limit is above maximum 100" ]]
 [[ "$(status_code "$base_url/api/repos?cursor=not-a-valid-cursor" -H "$auth_header")" == "400" ]]
 [[ "$(json_value detail < "$tmp_root/response.txt")" == "invalid cursor" ]]
 
@@ -1855,6 +1859,8 @@ grep -qi "x-last-commit-sha: $commit_sha" "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs&limit=0" -H "$auth_header")" == "200" ]]
 [[ "$(json_array_length entries < "$tmp_root/response.txt")" == "0" ]]
 [[ "$(json_value has_more < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files?path=docs&limit=5001" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "limit is above maximum 5000" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/files/metadata?path=docs" -H "$auth_header")" == "200" ]]
 [[ "$(json_value ref < "$tmp_root/response.txt")" == "main" ]]
@@ -1873,6 +1879,8 @@ grep -qi "x-last-commit-sha: $commit_sha" "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/files/metadata?path=docs&limit=0" -H "$auth_header")" == "200" ]]
 [[ "$(json_array_length files < "$tmp_root/response.txt")" == "0" ]]
 [[ "$(json_value has_more < "$tmp_root/response.txt")" == "true" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/files/metadata?path=docs&limit=1001" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "limit is above maximum 1000" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/grep" \
 	-X POST \

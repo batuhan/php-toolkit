@@ -248,6 +248,50 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$store->list_repos( array( 'cursor' => 'not-a-valid-cursor' ) );
 	}
 
+	public function test_list_repos_rejects_limits_outside_contract_bounds() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/alpha', array( 'default_branch' => 'main' ) );
+
+		try {
+			$store->list_repos( array( 'limit' => 0 ) );
+			$this->fail( 'Expected list_repos limit below the OpenAPI minimum to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 400, $error->status_code );
+			$this->assertSame( 'limit is below minimum 1', $error->getMessage() );
+		}
+
+		try {
+			$store->list_repos( array( 'limit' => 101 ) );
+			$this->fail( 'Expected list_repos limit above the OpenAPI maximum to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 400, $error->status_code );
+			$this->assertSame( 'limit is above maximum 100', $error->getMessage() );
+		}
+	}
+
+	public function test_file_listing_rejects_limits_outside_contract_bounds() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+
+		try {
+			$store->list_files( 'team/project', array( 'limit' => 5001 ) );
+			$this->fail( 'Expected list_files limit above the OpenAPI maximum to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 400, $error->status_code );
+			$this->assertSame( 'limit is above maximum 5000', $error->getMessage() );
+		}
+
+		try {
+			$store->list_files_metadata( 'team/project', array( 'limit' => 1001 ) );
+			$this->fail( 'Expected list_files_metadata limit above the OpenAPI maximum to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 400, $error->status_code );
+			$this->assertSame( 'limit is above maximum 1000', $error->getMessage() );
+		}
+	}
+
 	public function test_ephemeral_ref_helpers_rewrite_qualified_branch_refs() {
 		$store_method = new ReflectionMethod( RepositoryStore::class, 'branch_ref' );
 		$store_method->setAccessible( true );
