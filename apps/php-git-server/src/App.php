@@ -22,6 +22,7 @@ final class App {
 	private SigningKeyRepository $signingKeys;
 	private RepoService $repos;
 	private JwtIssuer $jwt;
+	private ?array $apiParityContracts = null;
 
 	public function __construct(
 		private readonly Config $config,
@@ -156,6 +157,7 @@ final class App {
 				'public_keys' => [$this->jwt->publicKey()],
 				'allow_unverified_tokens' => false,
 				'signing_keys_provider' => fn(): array => $this->signingKeys->activePublicKeys(),
+				'request_contracts' => $this->apiParityContracts(),
 			]
 		);
 		$server->handle_request($request, new BufferingResponseWriter());
@@ -220,9 +222,23 @@ final class App {
 				'public_keys' => [$this->jwt->publicKey()],
 				'allow_unverified_tokens' => false,
 				'signing_keys_provider' => fn(): array => $this->signingKeys->activePublicKeys(),
+				'request_contracts' => $this->apiParityContracts(),
 			]
 		);
 		$server->handle_request($request, new BufferingResponseWriter());
+	}
+
+	private function apiParityContracts(): array {
+		if ($this->apiParityContracts !== null) {
+			return $this->apiParityContracts;
+		}
+		$path = dirname(__DIR__) . '/api-parity-contracts.json';
+		if (!is_file($path)) {
+			return $this->apiParityContracts = [];
+		}
+		$json = file_get_contents($path);
+		$contracts = is_string($json) ? json_decode($json, true) : null;
+		return $this->apiParityContracts = is_array($contracts) ? $contracts : [];
 	}
 
 	private function apiExchangeToken(): void {

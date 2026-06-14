@@ -11,6 +11,8 @@ use WordPress\HttpServer\StatusCode;
 class HttpApiServer {
 	private $store;
 	private $options;
+	private $request_schemas;
+	private $validate_request_contracts = true;
 
 	public function __construct( RepositoryStore $store, $options = array() ) {
 		$this->store   = $store;
@@ -20,9 +22,11 @@ class HttpApiServer {
 				'allow_unverified_tokens' => false,
 				'signing_keys'            => array(),
 				'signing_keys_provider'   => null,
+				'request_contracts'       => array(),
 			),
 			$options
 		);
+		$this->request_schemas = $this->index_request_schemas( $this->options['request_contracts'] );
 	}
 
 	public function handle_request( IncomingRequest $request, ResponseWriteStream $response ) {
@@ -71,7 +75,13 @@ class HttpApiServer {
 		}
 		if ( 'v1' === ( $parts[0] ?? '' ) ) {
 			array_shift( $parts );
-			$this->handle_legacy_api_request( $request, $response, $parts, $query, $body );
+			$previous = $this->validate_request_contracts;
+			$this->validate_request_contracts = false;
+			try {
+				$this->handle_legacy_api_request( $request, $response, $parts, $query, $body );
+			} finally {
+				$this->validate_request_contracts = $previous;
+			}
 			return;
 		}
 
@@ -84,6 +94,7 @@ class HttpApiServer {
 
 		if ( array( 'repos' ) === $parts && 'POST' === $method ) {
 			$claims = $this->authenticate( $request, $body['id'] ?? null, 'repo:write' );
+			$this->validate_json_request_body( 'create_repo', $body );
 			$id     = $body['id'] ?? $claims['repo'] ?? null;
 			if ( ! $id ) {
 				throw new ApiError( 'repository id is required', 422 );
@@ -110,6 +121,9 @@ class HttpApiServer {
 			}
 			if ( 'PATCH' === $method || 'PUT' === $method ) {
 				$this->authenticate( $request, $repo, 'repo:write' );
+				if ( 'PATCH' === $method ) {
+					$this->validate_json_request_body( 'update_repo', $body );
+				}
 				$this->json( $response, 200, $this->store->update_repo( $repo, $body ) );
 				return;
 			}
@@ -127,6 +141,7 @@ class HttpApiServer {
 		}
 		if ( 'merge' === $resource ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
+			$this->validate_json_request_body( 'merge_branch', $body );
 			$source_branch = $body['sourceBranch'] ?? $body['source_branch'] ?? $body['source'] ?? null;
 			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? null;
 			if ( ! is_string( $source_branch ) || '' === trim( $source_branch ) ) {
@@ -181,6 +196,7 @@ class HttpApiServer {
 		}
 		if ( 'pull-upstream' === $resource ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
+			$this->validate_json_request_body( 'pull_upstream', $body );
 			$ref = $body['ref'] ?? $query['ref'] ?? null;
 			if ( $ref ) {
 				$this->enforce_ref_policy_for_payload( $claims, array_merge( $query, $body ), $repo, $this->branch_ref( $ref, false ), null, null );
@@ -345,6 +361,9 @@ class HttpApiServer {
 		}
 		if ( 'POST' === $method && ( empty( $parts ) || ( isset( $parts[0] ) && 'create' === $parts[0] ) ) ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
+			if ( isset( $parts[0] ) && 'create' === $parts[0] ) {
+				$this->validate_json_request_body( 'create_branch', $body );
+			}
 			$name = $body['name'] ?? $body['branch'] ?? $body['targetBranch'] ?? $body['target_branch'] ?? null;
 			if ( ! is_string( $name ) || '' === trim( $name ) ) {
 				throw new ApiError( 'branch target_branch is required', 400 );
@@ -356,6 +375,7 @@ class HttpApiServer {
 		}
 		if ( 'DELETE' === $method && empty( $parts ) ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
+			$this->validate_json_request_body( 'delete_branch', $body );
 			$name = $query['name'] ?? $query['branch'] ?? $query['targetBranch'] ?? $query['target_branch'] ?? $body['name'] ?? $body['branch'] ?? null;
 			if ( ! is_string( $name ) || '' === trim( $name ) ) {
 				throw new ApiError( 'branch name is required', 400 );
@@ -498,6 +518,7 @@ class HttpApiServer {
 		if ( 'grep' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
 			$options = array_merge( $query, $body );
 			if ( 'POST' === $method ) {
+				$this->validate_json_request_body( 'grep', $body );
 				if ( ! isset( $options['rev'] ) || ! is_string( $options['rev'] ) || '' === trim( $options['rev'] ) ) {
 					throw new ApiError( 'grep rev is required', 400 );
 				}
@@ -515,6 +536,9 @@ class HttpApiServer {
 		}
 		if ( 'archive' === $resource && ( 'GET' === $method || 'POST' === $method ) ) {
 			$options = array_merge( $query, $body );
+			if ( 'POST' === $method ) {
+				$this->validate_json_request_body( 'archive', $body );
+			}
 			if ( 'POST' === $method && ( ! isset( $options['ref'] ) || ! is_string( $options['ref'] ) || '' === trim( $options['ref'] ) ) ) {
 				throw new ApiError( 'archive ref is required', 400 );
 			}
@@ -548,6 +572,7 @@ class HttpApiServer {
 		}
 		if ( 'POST' === $method ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
+			$this->validate_json_request_body( 'create_tag', $body );
 			if ( ! isset( $body['name'] ) || ! is_string( $body['name'] ) || '' === trim( $body['name'] ) ) {
 				throw new ApiError( 'tag name is required', 400 );
 			}
@@ -581,6 +606,9 @@ class HttpApiServer {
 		}
 		if ( 'POST' === $method || 'PUT' === $method || 'PATCH' === $method ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
+			if ( 'POST' === $method ) {
+				$this->validate_json_request_body( 'notes_write', $body );
+			}
 			if ( ! is_string( $sha ) || '' === trim( $sha ) ) {
 				throw new ApiError( 'note sha is required', 400 );
 			}
@@ -596,6 +624,7 @@ class HttpApiServer {
 		}
 		if ( 'DELETE' === $method ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
+			$this->validate_json_request_body( 'notes_delete', $body );
 			if ( ! is_string( $sha ) || '' === trim( $sha ) ) {
 				throw new ApiError( 'note sha is required', 400 );
 			}
@@ -620,10 +649,14 @@ class HttpApiServer {
 			return;
 		}
 		if ( 'POST' === $method ) {
+			$this->validate_json_request_body( 'create_generic_git_credential', $body );
 			$this->json( $response, 201, $this->store->credential( $repo, $name, $body ) );
 			return;
 		}
 		if ( 'PUT' === $method || 'PATCH' === $method ) {
+			if ( 'PUT' === $method ) {
+				$this->validate_json_request_body( 'update_generic_git_credential', $body );
+			}
 			if ( ! $name ) {
 				throw new ApiError( 'credential id is required', 422 );
 			}
@@ -776,6 +809,118 @@ class HttpApiServer {
 		}
 
 		return array( '_ndjson' => $lines );
+	}
+
+	private function index_request_schemas( $contracts ) {
+		$schemas = array();
+		if ( ! is_array( $contracts ) ) {
+			return $schemas;
+		}
+
+		foreach ( $contracts as $contract ) {
+			if ( ! is_array( $contract ) || empty( $contract['operationId'] ) || ! is_string( $contract['operationId'] ) ) {
+				continue;
+			}
+			$json_schema = $contract['requestBody']['schemaByContentType']['application/json'] ?? null;
+			if ( is_array( $json_schema ) ) {
+				$schemas[ $contract['operationId'] ] = $json_schema;
+			}
+		}
+
+		return $schemas;
+	}
+
+	private function validate_json_request_body( $operation_id, $body ) {
+		if ( ! $this->validate_request_contracts || isset( $body['_ndjson'] ) || ! isset( $this->request_schemas[ $operation_id ] ) ) {
+			return;
+		}
+
+		$errors = $this->validate_value_against_schema( $body, $this->request_schemas[ $operation_id ], 'body' );
+		if ( ! empty( $errors ) ) {
+			throw new ApiError( 'request body does not match API contract: ' . $errors[0], 400 );
+		}
+	}
+
+	private function validate_value_against_schema( $value, $schema, $path ) {
+		if ( ! is_array( $schema ) ) {
+			return array();
+		}
+
+		$errors = array();
+		if ( array_key_exists( 'type', $schema ) && ! $this->schema_type_matches( $value, $schema['type'] ) ) {
+			return array( $path . ' expected ' . $this->schema_type_label( $schema['type'] ) );
+		}
+		if ( isset( $schema['enum'] ) && is_array( $schema['enum'] ) && ! in_array( $value, $schema['enum'], true ) ) {
+			$errors[] = $path . ' is not one of the allowed enum values';
+		}
+
+		if ( is_array( $value ) && array_is_list( $value ) ) {
+			if ( isset( $schema['items'] ) && is_array( $schema['items'] ) ) {
+				foreach ( $value as $index => $item ) {
+					$errors = array_merge( $errors, $this->validate_value_against_schema( $item, $schema['items'], $path . '[' . $index . ']' ) );
+				}
+			}
+			return $errors;
+		}
+
+		if ( is_array( $value ) ) {
+			$properties = isset( $schema['properties'] ) && is_array( $schema['properties'] ) ? $schema['properties'] : array();
+			foreach ( $value as $key => $child ) {
+				if ( array_key_exists( $key, $properties ) ) {
+					$errors = array_merge( $errors, $this->validate_value_against_schema( $child, $properties[ $key ], $path . '.' . $key ) );
+					continue;
+				}
+				$additional = $schema['additionalProperties'] ?? true;
+				if ( false === $additional ) {
+					$errors[] = $path . '.' . $key . ' is not allowed';
+				} elseif ( is_array( $additional ) ) {
+					$errors = array_merge( $errors, $this->validate_value_against_schema( $child, $additional, $path . '.' . $key ) );
+				}
+			}
+		}
+
+		return $errors;
+	}
+
+	private function schema_type_matches( $value, $type ) {
+		if ( is_array( $type ) ) {
+			foreach ( $type as $candidate ) {
+				if ( $this->schema_type_matches( $value, $candidate ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+		if ( ! is_string( $type ) ) {
+			return true;
+		}
+
+		switch ( $type ) {
+			case 'array':
+				return is_array( $value ) && array_is_list( $value );
+			case 'boolean':
+				return is_bool( $value );
+			case 'integer':
+				return is_int( $value );
+			case 'null':
+				return null === $value;
+			case 'number':
+				return is_int( $value ) || is_float( $value );
+			case 'object':
+				return is_array( $value ) && ( ! array_is_list( $value ) || empty( $value ) );
+			case 'string':
+				return is_string( $value );
+		}
+
+		return true;
+	}
+
+	private function schema_type_label( $type ) {
+		if ( is_array( $type ) ) {
+			return implode( '|', $type );
+		}
+
+		return is_string( $type ) ? $type : 'valid value';
 	}
 
 	private function parse_query_string( $search ) {

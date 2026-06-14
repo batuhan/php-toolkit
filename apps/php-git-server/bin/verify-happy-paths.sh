@@ -780,11 +780,17 @@ forwarded_create_token="$(
 	-X POST \
 	-H "Authorization: Bearer $forwarded_create_token" \
 	-H 'Content-Type: application/json' \
+	-d '{"unexpected":true}')" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.unexpected is not allowed" ]]
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "Authorization: Bearer $forwarded_create_token" \
+	-H 'Content-Type: application/json' \
 	-H 'X-Forwarded-Proto: https' \
 	-H 'X-Forwarded-Host: git.example.test' \
 	-H 'X-Forwarded-Port: 8443' \
 	-H 'X-Forwarded-Prefix: /git' \
-	-d "{\"id\":\"$forwarded_repo_id\",\"default_branch\":\"main\"}")" == "200" ]]
+	-d '{"default_branch":"main"}')" == "200" ]]
 [[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$forwarded_repo_id" ]]
 [[ "$(json_value http_url < "$tmp_root/response.txt")" == "https://git.example.test:8443/git/$forwarded_repo_id" ]]
 [[ "$(status_code "$base_url/api/repos/$forwarded_repo_id" -X DELETE -H "Authorization: Bearer $forwarded_create_token")" == "200" ]]
@@ -1202,6 +1208,12 @@ grep -q 'ref policy rejected push' "$tmp_root/response.txt"
 grep -q 'signature verification failed' "$tmp_root/response.txt"
 
 file_header_branch="file-header-parity"
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$api_repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600,\"refPolicies\":[{\"pattern\":\"$file_header_branch\",\"ops\":[\"no-push\"]}]}")" == "200" ]]
+branch_policy_auth_header="Authorization: Bearer $(json_value token < "$tmp_root/response.txt")"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
 	-X POST \
 	-H "$auth_header" \
@@ -1211,9 +1223,9 @@ file_header_branch="file-header-parity"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
 	-X POST \
-	-H "$auth_header" \
+	-H "$branch_policy_auth_header" \
 	-H 'Content-Type: application/json' \
-	-d "{\"target_branch\":\"$file_header_branch\",\"base_ref\":\"main\",\"refPolicies\":[{\"pattern\":\"$file_header_branch\",\"ops\":[\"no-push\"]}]}")" == "403" ]]
+	-d "{\"target_branch\":\"$file_header_branch\",\"base_ref\":\"main\"}")" == "403" ]]
 grep -q 'ref policy rejected push' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
@@ -2338,11 +2350,17 @@ PHP
 	-d '{"name":"missing-target"}')" == "400" ]]
 [[ "$(json_value detail < "$tmp_root/response.txt")" == "tag target is required" ]]
 
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$api_repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600,\"refPolicies\":[{\"pattern\":\"refs/tags/blocked-by-policy\",\"ops\":[\"no-push\"]}]}")" == "200" ]]
+tag_policy_auth_header="Authorization: Bearer $(json_value token < "$tmp_root/response.txt")"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \
 	-X POST \
-	-H "$auth_header" \
+	-H "$tag_policy_auth_header" \
 	-H 'Content-Type: application/json' \
-	-d "{\"name\":\"blocked-by-policy\",\"target\":\"$commit_sha\",\"refPolicies\":[{\"pattern\":\"refs/tags/blocked-by-policy\",\"ops\":[\"no-push\"]}]}")" == "403" ]]
+	-d "{\"name\":\"blocked-by-policy\",\"target\":\"$commit_sha\"}")" == "403" ]]
 grep -q 'ref policy rejected push' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \
@@ -2399,11 +2417,17 @@ grep -q 'v1' "$tmp_root/response.txt"
 	-d '{"note":"missing sha","action":"add"}')" == "400" ]]
 [[ "$(json_value detail < "$tmp_root/response.txt")" == "note sha is required" ]]
 
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$api_repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600,\"refPolicies\":[{\"pattern\":\"refs/notes/*\",\"ops\":[\"no-push\"]}]}")" == "200" ]]
+notes_policy_auth_header="Authorization: Bearer $(json_value token < "$tmp_root/response.txt")"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
 	-X POST \
-	-H "$auth_header" \
+	-H "$notes_policy_auth_header" \
 	-H 'Content-Type: application/json' \
-	-d "{\"sha\":\"$commit_sha\",\"note\":\"blocked\",\"action\":\"add\",\"refPolicies\":[{\"pattern\":\"refs/notes/*\",\"ops\":[\"no-push\"]}]}")" == "403" ]]
+	-d "{\"sha\":\"$commit_sha\",\"note\":\"blocked\",\"action\":\"add\"}")" == "403" ]]
 grep -q 'ref policy rejected push' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \

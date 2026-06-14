@@ -33,7 +33,15 @@ class RemoteRepository {
 	}
 
 	public function update( $updates ) {
-		$data = $this->client->update_repo( $this->id, $updates );
+		$data = $this->client->update_repo(
+			$this->id,
+			$this->official_fields(
+				$updates,
+				array(
+					'defaultBranch' => 'default_branch',
+				)
+			)
+		);
 		$this->defaultBranch  = $data['defaultBranch'] ?? $data['default_branch'] ?? $this->defaultBranch;
 		$this->default_branch = $this->defaultBranch;
 
@@ -276,6 +284,14 @@ class RemoteRepository {
 		if ( ! isset( $options['ref'] ) ) {
 			$options['ref'] = $this->defaultBranch;
 		}
+		$options = $this->official_fields(
+			$options,
+			array(
+				'includeGlobs' => 'include_globs',
+				'excludeGlobs' => 'exclude_globs',
+				'maxBlobSize'  => 'max_blob_size',
+			)
+		);
 
 		return $this->client->request_repo_raw( $this->id, 'POST', '/archive', $options );
 	}
@@ -314,11 +330,11 @@ class RemoteRepository {
 	}
 
 	public function create_note( $sha, $content ) {
-		return $this->client->request_repo( $this->id, 'POST', '/notes', array( 'sha' => $sha, 'note' => $content, 'append' => false ), array( 'git:write' ) );
+		return $this->client->request_repo( $this->id, 'POST', '/notes', array( 'sha' => $sha, 'note' => $content, 'action' => 'add' ), array( 'git:write' ) );
 	}
 
 	public function append_note( $sha, $content ) {
-		return $this->client->request_repo( $this->id, 'POST', '/notes', array( 'sha' => $sha, 'note' => $content, 'append' => true ), array( 'git:write' ) );
+		return $this->client->request_repo( $this->id, 'POST', '/notes', array( 'sha' => $sha, 'note' => $content, 'action' => 'append' ), array( 'git:write' ) );
 	}
 
 	public function delete_note( $sha ) {
@@ -326,7 +342,7 @@ class RemoteRepository {
 	}
 
 	public function create_git_credential( $name, $credential ) {
-		return $this->client->request_repo( $this->id, 'POST', '/git-credentials', array_merge( $credential, array( 'id' => $name ) ), array( 'repo:write' ) );
+		return $this->update_git_credential( $name, $credential );
 	}
 
 	public function update_git_credential( $name, $credential ) {
