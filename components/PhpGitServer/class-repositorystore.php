@@ -2262,9 +2262,9 @@ class RepositoryStore {
 			'committer_email' => $committer['email'],
 		);
 
-		if ( $include_details ) {
+		if ( $include_details && isset( $commit->gpgsig ) && '' !== (string) $commit->gpgsig ) {
 			$record['payload']   = $commit->get_commit_string();
-			$record['signature'] = $commit->gpgsig ?? '';
+			$record['signature'] = $commit->gpgsig;
 		}
 
 		return $record;

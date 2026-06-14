@@ -994,6 +994,7 @@ grep -q 'ref policy rejected push' "$tmp_root/protected-push.log"
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
 	-d "{\"repo\":\"$repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600,\"refPolicies\":[{\"pattern\":\"main\",\"ops\":[\"verify-sig\"]}]}")" == "200" ]]
+verify_sig_jwt="$(json_value token < "$tmp_root/response.txt")"
 verify_sig_remote_url="$(json_value authenticated_remote_url < "$tmp_root/response.txt")"
 git remote add verify-sig "$verify_sig_remote_url"
 if GIT_TERMINAL_PROMPT=0 git push verify-sig main >"$tmp_root/verify-sig-push.log" 2>&1; then
@@ -1011,8 +1012,16 @@ printf 'signed policy ok\n' > SIGNED_POLICY.md
 git add SIGNED_POLICY.md
 git commit -S -m 'signed policy commit' >/dev/null
 GIT_TERMINAL_PROMPT=0 git push verify-sig main >/dev/null
+verify_sig_commit_sha="$(git rev-parse HEAD)"
 GIT_TERMINAL_PROMPT=0 git ls-remote origin refs/heads/main > "$tmp_root/verify-sig-refs.txt"
-grep -q "$(git rev-parse HEAD)[[:space:]]refs/heads/main" "$tmp_root/verify-sig-refs.txt"
+grep -q "$verify_sig_commit_sha[[:space:]]refs/heads/main" "$tmp_root/verify-sig-refs.txt"
+[[ "$(status_code "$base_url/api/repos/$repo_id/commit?sha=$verify_sig_commit_sha" -H "Authorization: Bearer $verify_sig_jwt")" == "200" ]]
+json_value commit.signature < "$tmp_root/response.txt" | grep -q -- '-----BEGIN SSH SIGNATURE-----'
+json_value commit.payload < "$tmp_root/response.txt" | grep -q 'signed policy commit'
+if json_value commit.payload < "$tmp_root/response.txt" | grep -q '^gpgsig '; then
+	echo "signed commit payload included gpgsig header" >&2
+	exit 1
+fi
 
 git remote add ephemeral "${base_url/http:\/\//http:\/\/auth:$key@}/$repo_id+ephemeral.git"
 GIT_TERMINAL_PROMPT=0 git push ephemeral HEAD:refs/heads/scratch-git >/dev/null
@@ -1774,8 +1783,8 @@ grep -q 'feature' "$tmp_root/response.txt"
 [[ "$(json_value commit.author_name < "$tmp_root/response.txt")" == "Codex" ]]
 [[ "$(json_value commit.author_email < "$tmp_root/response.txt")" == "codex@example.test" ]]
 [[ -n "$(json_value commit.date < "$tmp_root/response.txt")" ]]
-[[ "$(json_value commit.signature < "$tmp_root/response.txt")" == "" ]]
-json_value commit.payload < "$tmp_root/response.txt" | grep -q 'author Codex <codex@example.test>'
+[[ "$(json_path_has_field commit signature < "$tmp_root/response.txt")" == "false" ]]
+[[ "$(json_path_has_field commit payload < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_has_field sha < "$tmp_root/response.txt")" == "false" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/diff" -H "$auth_header")" == "400" ]]
@@ -2189,7 +2198,8 @@ $assert( ! in_array( getenv( 'PHP_GIT_SERVER_SDK_BASE_COMMIT' ), $path_commit_sh
 $commit = $repo->get_commit( getenv( 'PHP_GIT_SERVER_SDK_BASE_COMMIT' ) );
 $assert( ( $commit['sha'] ?? '' ) === getenv( 'PHP_GIT_SERVER_SDK_BASE_COMMIT' ), 'SDK get_commit returned the wrong SHA' );
 $assert( ( $commit['author_name'] ?? '' ) === 'Codex', 'SDK get_commit omitted author metadata' );
-$assert( str_contains( $commit['payload'] ?? '', 'author Codex <codex@example.test>' ), 'SDK get_commit omitted commit payload' );
+$assert( ! array_key_exists( 'payload', $commit ), 'SDK get_commit exposed payload for unsigned commit' );
+$assert( ! array_key_exists( 'signature', $commit ), 'SDK get_commit exposed signature for unsigned commit' );
 $blame = $repo->get_blame( array( 'path' => 'docs/blame.txt', 'range' => '2,+1' ) );
 $assert( ( $blame['lines'][0]['author_name'] ?? '' ) === 'Beta Author', 'SDK blame did not return historical author' );
 $grep = $repo->grep( 'hello' );
