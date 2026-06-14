@@ -2695,13 +2695,17 @@ class RepositoryStore {
 	private function upstream_url( $base_repo, $metadata ) {
 		$url = $base_repo['url'] ?? $base_repo['remote_url'] ?? $base_repo['remoteUrl'] ?? $base_repo['upstream_url'] ?? $base_repo['upstreamUrl'] ?? null;
 		if ( ! $url && isset( $base_repo['owner'], $base_repo['name'] ) ) {
-			$provider = $base_repo['provider'] ?? 'github';
+			$provider = strtolower( (string) ( $base_repo['provider'] ?? 'github' ) );
 			$host = $base_repo['upstream_host'] ?? $base_repo['upstreamHost'] ?? null;
-			if ( 'github' === $provider ) {
-				$host = $host ?: 'github.com';
-			} elseif ( 'gitlab' === $provider ) {
-				$host = $host ?: 'gitlab.com';
-			}
+			$provider_hosts = array(
+				'github'    => 'github.com',
+				'gitlab'    => 'gitlab.com',
+				'bitbucket' => 'bitbucket.org',
+				'codeberg'  => 'codeberg.org',
+				'sr.ht'     => 'git.sr.ht',
+				'sourcehut' => 'git.sr.ht',
+			);
+			$host = $host ?: ( $provider_hosts[ $provider ] ?? null );
 			if ( $host ) {
 				$url = 'https://' . $host . '/' . rawurlencode( $base_repo['owner'] ) . '/' . rawurlencode( $base_repo['name'] ) . '.git';
 			}

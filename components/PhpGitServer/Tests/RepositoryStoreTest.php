@@ -195,4 +195,69 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 			'https://git.example.test/team/project.git/info/lfs'
 		);
 	}
+
+	public function test_upstream_url_derives_documented_provider_hosts() {
+		$store = new RepositoryStore( sys_get_temp_dir() . '/php-git-server-test-' . uniqid() );
+		$method = new ReflectionMethod( RepositoryStore::class, 'upstream_url' );
+		$method->setAccessible( true );
+
+		$cases = array(
+			'github'    => 'https://github.com/team/project.git',
+			'gitlab'    => 'https://gitlab.com/team/project.git',
+			'bitbucket' => 'https://bitbucket.org/team/project.git',
+			'codeberg'  => 'https://codeberg.org/team/project.git',
+			'sr.ht'     => 'https://git.sr.ht/team/project.git',
+			'sourcehut' => 'https://git.sr.ht/team/project.git',
+		);
+
+		foreach ( $cases as $provider => $expected ) {
+			$this->assertSame(
+				$expected,
+				$method->invoke(
+					$store,
+					array(
+						'provider' => $provider,
+						'owner'    => 'team',
+						'name'     => 'project',
+					),
+					array()
+				),
+				$provider
+			);
+		}
+	}
+
+	public function test_upstream_url_uses_explicit_hosts_for_self_hosted_providers() {
+		$store = new RepositoryStore( sys_get_temp_dir() . '/php-git-server-test-' . uniqid() );
+		$method = new ReflectionMethod( RepositoryStore::class, 'upstream_url' );
+		$method->setAccessible( true );
+
+		$this->assertSame(
+			'https://git.example.test/team/project.git',
+			$method->invoke(
+				$store,
+				array(
+					'provider'      => 'gitea',
+					'owner'         => 'team',
+					'name'          => 'project',
+					'upstream_host' => 'git.example.test',
+				),
+				array()
+			)
+		);
+
+		$this->assertSame(
+			'https://forge.example.test/team/project.git',
+			$method->invoke(
+				$store,
+				array(
+					'provider'     => 'forgejo',
+					'owner'        => 'team',
+					'name'         => 'project',
+					'upstreamHost' => 'forge.example.test',
+				),
+				array()
+			)
+		);
+	}
 }
