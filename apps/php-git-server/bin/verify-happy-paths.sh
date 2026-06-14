@@ -215,13 +215,14 @@ record_api_response() {
 			print method "\t" route "\t" status "\t" tolower(name)
 		}
 	' "$header_file" >> "$api_response_header_file"
-	if [[ "$content_type" == "application/json" ]]; then
+	if [[ "$method" != "HEAD" && ( "$content_type" == "application/json" || "$content_type" == *+json ) && -n "$(tr -d '[:space:]' < "$tmp_root/response.txt")" ]]; then
 		jq -cn \
 			--arg method "$method" \
 			--arg route "$route" \
 			--arg status "$status" \
+			--arg contentType "$content_type" \
 			--rawfile body "$tmp_root/response.txt" \
-			'{method:$method,route:$route,status:$status,body:$body}' >> "$api_response_body_file"
+			'{method:$method,route:$route,status:$status,contentType:$contentType,body:$body}' >> "$api_response_body_file"
 	fi
 }
 
@@ -337,12 +338,16 @@ verify_api_response_body_contracts() {
 		foreach ($contracts as $operation) {
 			foreach (($operation["responses"] ?? array()) as $response) {
 				$status = (string) ($response["status"] ?? "");
-				$schema = $response["schemaByContentType"]["application/json"] ?? null;
-				if ($status === "" || $schema === null) {
+				if ($status === "" || !is_array($response["schemaByContentType"] ?? null)) {
 					continue;
 				}
-				$key = strtoupper((string) $operation["method"]) . "\t" . (string) $operation["path"] . "\t" . $status;
-				$schemas[$key] = $schema;
+				foreach ($response["schemaByContentType"] as $contentType => $schema) {
+					if ($schema === null) {
+						continue;
+					}
+					$key = strtoupper((string) $operation["method"]) . "\t" . (string) $operation["path"] . "\t" . $status . "\t" . strtolower((string) $contentType);
+					$schemas[$key] = $schema;
+				}
 			}
 		}
 		$excluded = array();
@@ -371,7 +376,7 @@ verify_api_response_body_contracts() {
 				$failures[] = "line $lineNumber: invalid response manifest entry";
 				continue;
 			}
-			$key = strtoupper((string) $entry["method"]) . "\t" . (string) $entry["route"] . "\t" . (string) $entry["status"];
+			$key = strtoupper((string) $entry["method"]) . "\t" . (string) $entry["route"] . "\t" . (string) $entry["status"] . "\t" . strtolower((string) ($entry["contentType"] ?? "application/json"));
 			if (!isset($schemas[$key]) || isset($excluded[$key])) {
 				continue;
 			}
