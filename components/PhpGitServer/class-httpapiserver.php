@@ -1316,7 +1316,14 @@ class HttpApiServer {
 	}
 
 	private function branch_ref( $branch, $ephemeral ) {
-		if ( 0 === strpos( (string) $branch, 'refs/' ) ) {
+		$branch = (string) $branch;
+		if ( $ephemeral && 0 === strpos( $branch, 'refs/namespaces/ephemeral/' ) ) {
+			return $branch;
+		}
+		if ( $ephemeral && 0 === strpos( $branch, 'refs/heads/' ) ) {
+			return 'refs/namespaces/ephemeral/' . $branch;
+		}
+		if ( 0 === strpos( $branch, 'refs/' ) ) {
 			return $branch;
 		}
 

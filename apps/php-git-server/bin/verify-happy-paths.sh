@@ -1897,6 +1897,28 @@ feature_branch_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"refs/heads/policy-blocked-rest","target_is_ephemeral":true,"baseBranch":"main","commitMessage":"blocked ephemeral api policy","files":[{"path":"docs/blocked-ephemeral.txt","content":"no"}],"author":{"name":"Codex","email":"codex@example.test"},"refPolicies":[{"pattern":"refs/namespaces/ephemeral/*","ops":["no-push"]}]}')" == "403" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "ref policy rejected push" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"refs/heads/scratch-qualified","target_is_ephemeral":true,"baseBranch":"main","commitMessage":"qualified ephemeral api commit","files":[{"path":"docs/ephemeral-qualified.txt","content":"hello qualified ephemeral"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
+qualified_ephemeral_commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
+[[ "$qualified_ephemeral_commit_sha" =~ ^[0-9a-f]{40}$ ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/ephemeral-qualified.txt&ref=scratch-qualified&ephemeral=true" -H "$auth_header")" == "200" ]]
+grep -q 'hello qualified ephemeral' "$tmp_root/response.txt"
+qualified_persistent_status="$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/ephemeral-qualified.txt&ref=scratch-qualified" -H "$auth_header")"
+if [[ "$qualified_persistent_status" == "200" ]]; then
+	echo "qualified ephemeral REST write leaked into persistent namespace" >&2
+	exit 1
+fi
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
 	-d '{"targetBranch":"scratch","target_is_ephemeral":true,"baseBranch":"main","commitMessage":"ephemeral api commit","files":[{"path":"docs/ephemeral.txt","content":"hello ephemeral"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 ephemeral_commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$ephemeral_commit_sha" =~ ^[0-9a-f]{40}$ ]]

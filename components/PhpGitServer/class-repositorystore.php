@@ -2678,6 +2678,16 @@ class RepositoryStore {
 	}
 
 	private function branch_ref( $branch, $ephemeral = false ) {
+		$branch = (string) $branch;
+		if ( $ephemeral && 0 === strpos( $branch, 'refs/ephemeral/heads/' ) ) {
+			return $branch;
+		}
+		if ( $ephemeral && 0 === strpos( $branch, 'refs/namespaces/ephemeral/refs/heads/' ) ) {
+			return 'refs/ephemeral/heads/' . substr( $branch, strlen( 'refs/namespaces/ephemeral/refs/heads/' ) );
+		}
+		if ( $ephemeral && 0 === strpos( $branch, 'refs/heads/' ) ) {
+			return 'refs/ephemeral/heads/' . substr( $branch, strlen( 'refs/heads/' ) );
+		}
 		if ( 0 === strpos( $branch, 'refs/' ) ) {
 			return $branch;
 		}

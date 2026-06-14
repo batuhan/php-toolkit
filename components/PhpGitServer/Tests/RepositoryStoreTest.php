@@ -1,6 +1,7 @@
 <?php
 
 use PHPUnit\Framework\TestCase;
+use WordPress\PhpGitServer\HttpApiServer;
 use WordPress\PhpGitServer\RepositoryStore;
 
 class PhpGitServerRepositoryStoreTest extends TestCase {
@@ -175,6 +176,76 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$this->expectExceptionMessage( 'invalid cursor' );
 
 		$store->list_repos( array( 'cursor' => 'not-a-valid-cursor' ) );
+	}
+
+	public function test_ephemeral_ref_helpers_rewrite_qualified_branch_refs() {
+		$store_method = new ReflectionMethod( RepositoryStore::class, 'branch_ref' );
+		$store_method->setAccessible( true );
+		$store = new RepositoryStore( sys_get_temp_dir() . '/php-git-server-test-' . uniqid() );
+
+		$this->assertSame( 'refs/ephemeral/heads/scratch', $store_method->invoke( $store, 'scratch', true ) );
+		$this->assertSame( 'refs/ephemeral/heads/scratch', $store_method->invoke( $store, 'refs/heads/scratch', true ) );
+		$this->assertSame( 'refs/ephemeral/heads/scratch', $store_method->invoke( $store, 'refs/namespaces/ephemeral/refs/heads/scratch', true ) );
+		$this->assertSame( 'refs/heads/scratch', $store_method->invoke( $store, 'refs/heads/scratch', false ) );
+
+		$server_method = new ReflectionMethod( HttpApiServer::class, 'branch_ref' );
+		$server_method->setAccessible( true );
+		$server = new HttpApiServer( $store );
+
+		$this->assertSame( 'refs/namespaces/ephemeral/refs/heads/scratch', $server_method->invoke( $server, 'scratch', true ) );
+		$this->assertSame( 'refs/namespaces/ephemeral/refs/heads/scratch', $server_method->invoke( $server, 'refs/heads/scratch', true ) );
+		$this->assertSame( 'refs/namespaces/ephemeral/refs/heads/scratch', $server_method->invoke( $server, 'refs/namespaces/ephemeral/refs/heads/scratch', true ) );
+		$this->assertSame( 'refs/heads/scratch', $server_method->invoke( $server, 'refs/heads/scratch', false ) );
+	}
+
+	public function test_fully_qualified_ephemeral_commit_stays_in_ephemeral_namespace() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+		$store->create_commit_from_files(
+			'team/project',
+			array(
+				'targetBranch'  => 'main',
+				'commitMessage' => 'main',
+				'author'        => array(
+					'name'  => 'PHP Git Server',
+					'email' => 'code@example.test',
+				),
+				'files'         => array(
+					array(
+						'path'    => 'README.md',
+						'content' => "main\n",
+					),
+				),
+			)
+		);
+
+		$store->create_commit_from_files(
+			'team/project',
+			array(
+				'targetBranch'        => 'refs/heads/scratch',
+				'target_is_ephemeral' => true,
+				'baseBranch'          => 'main',
+				'commitMessage'       => 'ephemeral',
+				'author'              => array(
+					'name'  => 'PHP Git Server',
+					'email' => 'code@example.test',
+				),
+				'files'               => array(
+					array(
+						'path'    => 'EPHEMERAL.md',
+						'content' => "ephemeral\n",
+					),
+				),
+			)
+		);
+
+		$file = $store->get_file( 'team/project', 'EPHEMERAL.md', array( 'ref' => 'scratch', 'ephemeral' => true ) );
+		$this->assertSame( "ephemeral\n", $file['content'] );
+
+		$this->expectException( WordPress\Git\GitException::class );
+		$this->expectExceptionMessage( 'Branch file not found' );
+		$store->get_file( 'team/project', 'EPHEMERAL.md', array( 'ref' => 'scratch' ) );
 	}
 
 	public function test_lfs_object_upload_rejects_oid_mismatch() {
