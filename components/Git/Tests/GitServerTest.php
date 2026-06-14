@@ -828,6 +828,20 @@ RESPONSE
 		$this->assertSame( $sorted, $ref_names );
 	}
 
+	public function test_dumb_head_returns_plaintext_symbolic_ref() {
+		$response = $this->response_writer();
+
+		$this->server->handle_request( '/HEAD', '', $response );
+		$body = $response->get_buffered_body();
+
+		$headers = $response->get_buffered_headers();
+		$this->assertSame( 200, $response->http_code );
+		$this->assertSame( 'text/plain; charset=utf-8', $headers['Content-Type'] ?? null );
+		$this->assertSame( 'no-cache', $headers['Cache-Control'] ?? null );
+		$this->assertSame( 'ref: refs/heads/dev' . "\n", $body );
+		$this->assertStringNotContainsString( 'application/x-git-', $headers['Content-Type'] ?? '' );
+	}
+
 	public function test_unknown_smart_info_refs_service_returns_forbidden() {
 		$response = $this->response_writer();
 

@@ -1213,6 +1213,7 @@ class HttpApiServer {
 
 	private function is_git_request( $path ) {
 		return false !== strpos( $path, '.git/info/refs' ) ||
+			false !== strpos( $path, '.git/HEAD' ) ||
 			false !== strpos( $path, '.git/git-upload-pack' ) ||
 			false !== strpos( $path, '.git/git-receive-pack' );
 	}

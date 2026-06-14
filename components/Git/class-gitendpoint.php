@@ -35,8 +35,8 @@ class GitEndpoint {
 		$result = null;
 		switch ( $path ) {
 			case '/HEAD':
-				// $this->handle_head_request($request_bytes, $git_response);.
-				break;
+				$this->send_head_ref( $http_response );
+				return null;
 			case '/info/refs':
 				$this->send_dumb_info_refs( $http_response );
 				return null;
@@ -110,6 +110,21 @@ class GitEndpoint {
 		$http_response->close_writing();
 
 		return $result;
+	}
+
+	private function send_head_ref( ResponseWriteStream $response ) {
+		$head = $this->repository->get_branch_tip( 'HEAD', array( 'follow_symrefs' => false ) );
+		$body = rtrim( $head, "\r\n" ) . "\n";
+		if ( '' === trim( $body ) ) {
+			$body = "ref: refs/heads/trunk\n";
+		}
+
+		$response->send_http_code( 200 );
+		$response->send_header( 'Content-Type', 'text/plain; charset=utf-8' );
+		$response->send_header( 'Cache-Control', 'no-cache' );
+		$response->send_header( 'Content-Length', strlen( $body ) );
+		$response->append_bytes( $body );
+		$response->close_writing();
 	}
 
 	private function send_dumb_info_refs( ResponseWriteStream $response ) {

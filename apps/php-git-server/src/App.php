@@ -570,7 +570,7 @@ final class App {
 
 	private function isGitHttpPath(string $path): bool {
 		return str_contains($path, '.git/') ||
-			(bool) preg_match('#^/(.+)/(info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path);
+			(bool) preg_match('#^/(.+)/(HEAD|info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path);
 	}
 
 	private function isLfsHttpPath(string $path): bool {
@@ -581,7 +581,7 @@ final class App {
 		if (preg_match('#^/(.+)\.git(?:/|$)#', $path, $matches)) {
 			return $this->stripGitNamespaceSuffix(rawurldecode($matches[1]));
 		}
-		if (preg_match('#^/(.+)/(?:info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path, $matches)) {
+		if (preg_match('#^/(.+)/(?:HEAD|info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path, $matches)) {
 			return $this->stripGitNamespaceSuffix(rawurldecode($matches[1]));
 		}
 
@@ -598,7 +598,7 @@ final class App {
 		if (preg_match('#^/(.+)\.git(?:/|$)#', $path)) {
 			return $uri;
 		}
-		if (!preg_match('#^/(.+)/(info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path, $matches)) {
+		if (!preg_match('#^/(.+)/(HEAD|info/refs|git-upload-pack|git-receive-pack|info/lfs(?:/.*)?)$#', $path, $matches)) {
 			return $uri;
 		}
 		$normalized = '/' . $matches[1] . '.git/' . $matches[2];

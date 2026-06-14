@@ -931,6 +931,19 @@ if grep -qi '^Content-Type: application/x-git-' "$git_headers"; then
 	exit 1
 fi
 
+[[ "$(status_code "$base_url/$repo_id/HEAD" -D "$git_headers" -u "auth:$key")" == "200" ]]
+grep -qi '^Content-Type: text/plain; charset=utf-8' "$git_headers"
+grep -qi '^Cache-Control: no-cache' "$git_headers"
+grep -qx 'ref: refs/heads/main' "$tmp_root/response.txt"
+if grep -qi '^Content-Type: application/x-git-' "$git_headers"; then
+	echo "dumb Git HEAD used a smart Git content type" >&2
+	exit 1
+fi
+
+[[ "$(status_code "$base_url/$repo_id.git/HEAD" -D "$git_headers" -u "auth:$key")" == "200" ]]
+grep -qi '^Content-Type: text/plain; charset=utf-8' "$git_headers"
+grep -qx 'ref: refs/heads/main' "$tmp_root/response.txt"
+
 [[ "$(status_code "$base_url/$repo_id/info/refs?service=git-not-real" -D "$git_headers" -u "auth:$key")" == "403" ]]
 grep -qi '^Content-Type: text/plain; charset=utf-8' "$git_headers"
 grep -q 'forbidden service' "$tmp_root/response.txt"
