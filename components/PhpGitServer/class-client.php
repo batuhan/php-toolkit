@@ -34,6 +34,10 @@ class Client {
 		return Jwt::sign( $claims, $this->key );
 	}
 
+	public function generateJwt( $repo_id = null, $scopes = array( 'git:write', 'git:read' ), $ttl = 31536000, $subject = 'php-toolkit', $options = array() ) {
+		return $this->generate_jwt( $repo_id, $scopes, $ttl, $subject, $options );
+	}
+
 	public function create_repo( $options = array() ) {
 		$id   = $options['id'] ?? $options['repo'] ?? null;
 		$data = $this->request( 'POST', '/repos', $options, $this->generate_jwt( $id, array( 'repo:write', 'git:write', 'git:read' ) ) );
@@ -51,6 +55,10 @@ class Client {
 		return new RemoteRepository( $this, $data );
 	}
 
+	public function createRepo( $options = array() ) {
+		return $this->create_repo( $options );
+	}
+
 	public function find_one( $options ) {
 		$id = $options['id'];
 		try {
@@ -64,16 +72,32 @@ class Client {
 		}
 	}
 
+	public function findOne( $options ) {
+		return $this->find_one( $options );
+	}
+
 	public function list_repos( $options = array() ) {
 		return $this->request( 'GET', '/repos' . $this->query( $options ), null, $this->generate_jwt( null, array( 'org:read' ) ) );
+	}
+
+	public function listRepos( $options = array() ) {
+		return $this->list_repos( $options );
 	}
 
 	public function update_repo( $repo_id, $updates ) {
 		return $this->request( 'PATCH', '/repos/' . $this->repo_path_id( $repo_id ), $updates, $this->generate_jwt( $repo_id, array( 'repo:write', 'git:read' ) ) );
 	}
 
+	public function updateRepo( $repo_id, $updates ) {
+		return $this->update_repo( $repo_id, $updates );
+	}
+
 	public function delete_repo( $repo_id ) {
 		return $this->request( 'DELETE', '/repos/' . $this->repo_path_id( $repo_id ), null, $this->generate_jwt( $repo_id, array( 'repo:write' ) ) );
+	}
+
+	public function deleteRepo( $repo_id ) {
+		return $this->delete_repo( $repo_id );
 	}
 
 	public function request_repo( $repo_id, $method, $path, $body = null, $scopes = array( 'git:read' ) ) {
@@ -112,6 +136,10 @@ class Client {
 		}
 
 		return $scheme . '://t:' . rawurlencode( $token ) . '@' . $host . $port . $path . '/' . $this->git_repo_path_id( $repo_id ) . $suffix;
+	}
+
+	public function remoteUrl( $repo_id, $permissions = array( 'git:read', 'git:write' ), $ttl = 31536000, $options = array() ) {
+		return $this->remote_url( $repo_id, $permissions, $ttl, $options );
 	}
 
 	public static function parse_signature_header( $header ) {

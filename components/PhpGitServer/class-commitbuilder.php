@@ -25,10 +25,18 @@ class CommitBuilder {
 		return $this;
 	}
 
+	public function addFileFromString( $path, $content ) {
+		return $this->add_file_from_string( $path, $content );
+	}
+
 	public function delete_file( $path ) {
 		$this->deletes[] = $path;
 
 		return $this;
+	}
+
+	public function deleteFile( $path ) {
+		return $this->delete_file( $path );
 	}
 
 	public function send() {

@@ -2124,6 +2124,10 @@ $client = new Client(
 		'baseUrl' => getenv( 'PHP_GIT_SERVER_SDK_BASE' ),
 	)
 );
+$client_methods = array( 'generateJwt', 'createRepo', 'findOne', 'listRepos', 'updateRepo', 'deleteRepo', 'remoteUrl' );
+foreach ( $client_methods as $method ) {
+	$assert( method_exists( $client, $method ), 'SDK client missing documented method ' . $method );
+}
 $webhook_secret = 'happy-path-webhook-secret';
 $webhook_now = 1700000000;
 $webhook_payload = json_encode(
@@ -2165,14 +2169,70 @@ $assert( ( $bad_json['valid'] ?? true ) === false && ( $bad_json['error'] ?? '' 
 $missing_signature = Client::validateWebhook( $webhook_payload, array( 'X-Pierre-Event' => 'push' ), $webhook_secret, array( 'now' => $webhook_now ) );
 $assert( ( $missing_signature['valid'] ?? true ) === false && str_contains( $missing_signature['error'] ?? '', 'Missing' ), 'SDK webhook validation did not reject a missing signature' );
 
-$repo = $client->find_one( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_REPO' ) ) );
-$assert( null !== $repo, 'SDK find_one did not return repository' );
+$repo = $client->findOne( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_REPO' ) ) );
+$assert( null !== $repo, 'SDK findOne did not return repository' );
+$repository_methods = array(
+	'getRemoteURL',
+	'getImportRemoteURL',
+	'getEphemeralRemoteURL',
+	'updateRepo',
+	'deleteRepo',
+	'unsetBaseRepo',
+	'createCommit',
+	'createCommitFromFiles',
+	'createCommitFromDiff',
+	'createCommitFromPack',
+	'listBranches',
+	'createBranch',
+	'deleteBranch',
+	'promoteEphemeralBranch',
+	'getBranchDiff',
+	'listCommits',
+	'getCommit',
+	'getCommitDiff',
+	'restoreCommit',
+	'resetCommits',
+	'listFiles',
+	'listFilesWithMetadata',
+	'getFile',
+	'getFileStream',
+	'headFile',
+	'getArchiveStream',
+	'getBlame',
+	'createTag',
+	'listTags',
+	'deleteTag',
+	'getNote',
+	'createNote',
+	'appendNote',
+	'deleteNote',
+	'createGitCredential',
+	'updateGitCredential',
+	'deleteGitCredential',
+	'pullUpstream',
+);
+foreach ( $repository_methods as $method ) {
+	$assert( method_exists( $repo, $method ), 'SDK repository missing documented method ' . $method );
+}
+$builder = $repo->createCommit(
+	array(
+		'commitMessage' => 'sdk builder alias commit',
+		'author'        => array( 'name' => 'Codex', 'email' => 'codex@example.test' ),
+	)
+);
+$assert( method_exists( $builder, 'addFileFromString' ), 'SDK commit builder missing documented addFileFromString method' );
+$assert( method_exists( $builder, 'deleteFile' ), 'SDK commit builder missing documented deleteFile method' );
+$builder_commit = $builder->addFileFromString( 'docs/sdk-builder.txt', 'hello sdk builder' )->send();
+$assert( preg_match( '/^[0-9a-f]{40}$/', $builder_commit['commitSha'] ?? '' ) === 1, 'SDK builder alias commit did not return a SHA' );
+$assert( ( $repo->getFile( 'docs/sdk-builder.txt' )['content'] ?? '' ) === 'hello sdk builder', 'SDK builder alias file read failed' );
+$listed_repos = $client->listRepos( array( 'q' => getenv( 'PHP_GIT_SERVER_SDK_REPO' ) ) );
+$assert( ! empty( $listed_repos['repos'] ?? array() ), 'SDK listRepos returned no matching repositories' );
 $assert( str_contains( $repo->get_import_remote_url(), '+import.git' ), 'SDK import URL missing namespace suffix' );
 $assert( str_contains( $repo->get_ephemeral_remote_url(), '+ephemeral.git' ), 'SDK ephemeral URL missing namespace suffix' );
-$assert( str_contains( $repo->get_remote_url( array( 'refPolicies' => array( array( 'pattern' => 'main', 'ops' => array( 'no-push' ) ) ) ) ), '.git' ), 'SDK remote URL was not generated' );
+$assert( str_contains( $repo->getRemoteURL( array( 'refPolicies' => array( array( 'pattern' => 'main', 'ops' => array( 'no-push' ) ) ) ) ), '.git' ), 'SDK remote URL was not generated' );
 
-$encoded_repo = $client->find_one( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_ENCODED_REPO' ) ) );
-$assert( null !== $encoded_repo, 'SDK find_one did not URL-encode slashful repository IDs' );
+$encoded_repo = $client->findOne( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_ENCODED_REPO' ) ) );
+$assert( null !== $encoded_repo, 'SDK findOne did not URL-encode slashful repository IDs' );
 $encoded_commit = $encoded_repo->create_commit_from_files(
 	array(
 		'commitMessage' => 'sdk encoded repo commit',
