@@ -1022,6 +1022,32 @@ if GIT_TERMINAL_PROMPT=0 git push protected main >"$tmp_root/protected-push.log"
 fi
 grep -q 'ref policy rejected push' "$tmp_root/protected-push.log"
 
+git fetch origin main >/dev/null
+git reset --hard origin/main >/dev/null
+git switch -C agents/worker main >/dev/null
+printf 'allowed agent branch\n' > AGENT_POLICY.md
+git add AGENT_POLICY.md
+git commit -m 'allowed agent policy branch' >/dev/null
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600,\"refPolicies\":[{\"pattern\":\"agents/*\"},{\"pattern\":\"*\",\"ops\":[\"no-push\"]}]}")" == "200" ]]
+agent_allow_remote_url="$(json_value authenticated_remote_url < "$tmp_root/response.txt")"
+git remote add agent-allow "$agent_allow_remote_url"
+GIT_TERMINAL_PROMPT=0 git push agent-allow HEAD:refs/heads/agents/worker >/dev/null
+GIT_TERMINAL_PROMPT=0 git ls-remote agent-allow refs/heads/agents/worker > "$tmp_root/agent-allow-refs.txt"
+grep -q 'refs/heads/agents/worker' "$tmp_root/agent-allow-refs.txt"
+git switch main >/dev/null
+printf 'blocked by catch all\n' > BLOCKED_AGENT_POLICY.md
+git add BLOCKED_AGENT_POLICY.md
+git commit -m 'blocked by catch all policy' >/dev/null
+if GIT_TERMINAL_PROMPT=0 git push agent-allow main >"$tmp_root/agent-catchall-push.log" 2>&1; then
+	echo "catch-all ref policy unexpectedly allowed main" >&2
+	exit 1
+fi
+grep -q 'ref policy rejected push' "$tmp_root/agent-catchall-push.log"
+
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
