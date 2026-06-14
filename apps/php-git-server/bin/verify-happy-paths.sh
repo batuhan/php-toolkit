@@ -1129,6 +1129,13 @@ grep -q 'hello encoded repo' "$tmp_root/response.txt"
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"targetBranch":"main","commitMessage":"blocked by request policy","files":[{"path":"blocked-request-policy.txt","content":"no"}],"author":{"name":"Codex","email":"codex@example.test"},"refPolicies":[{"pattern":"main","ops":["no-push"]}]}')" == "403" ]]
+grep -q 'ref policy rejected push' "$tmp_root/response.txt"
+
 file_header_branch="file-header-parity"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
 	-X POST \
@@ -1136,6 +1143,13 @@ file_header_branch="file-header-parity"
 	-H 'Content-Type: application/json' \
 	-d '{"base_ref":"main"}')" == "400" ]]
 [[ "$(json_value detail < "$tmp_root/response.txt")" == "branch target_branch is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"target_branch\":\"$file_header_branch\",\"base_ref\":\"main\",\"refPolicies\":[{\"pattern\":\"$file_header_branch\",\"ops\":[\"no-push\"]}]}")" == "403" ]]
+grep -q 'ref policy rejected push' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
 	-X POST \
@@ -2262,6 +2276,13 @@ PHP
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
+	-d "{\"name\":\"blocked-by-policy\",\"target\":\"$commit_sha\",\"refPolicies\":[{\"pattern\":\"refs/tags/blocked-by-policy\",\"ops\":[\"no-push\"]}]}")" == "403" ]]
+grep -q 'ref policy rejected push' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
 	-d "{\"name\":\"v1\",\"target\":\"$commit_sha\"}")" == "200" ]]
 [[ "$(json_value name < "$tmp_root/response.txt")" == "v1" ]]
 [[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
@@ -2311,6 +2332,13 @@ grep -q 'v1' "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d '{"note":"missing sha","action":"add"}')" == "400" ]]
 [[ "$(json_value detail < "$tmp_root/response.txt")" == "note sha is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"sha\":\"$commit_sha\",\"note\":\"blocked\",\"action\":\"add\",\"refPolicies\":[{\"pattern\":\"refs/notes/*\",\"ops\":[\"no-push\"]}]}")" == "403" ]]
+grep -q 'ref policy rejected push' "$tmp_root/response.txt"
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
 	-X POST \

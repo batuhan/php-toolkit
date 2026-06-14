@@ -137,7 +137,7 @@ class HttpApiServer {
 				throw new ApiError( 'merge strategy is required', 400 );
 			}
 			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? false );
-			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
+			$this->enforce_ref_policy_for_payload( $claims, $body, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
 			try {
 				$this->json( $response, 200, $this->store->merge_branch( $repo, $source_branch, $target_branch, $body ) );
 			} catch ( ApiError $e ) {
@@ -153,7 +153,7 @@ class HttpApiServer {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			$source_branch = $body['sourceBranch'] ?? $body['source_branch'] ?? $body['branch'] ?? $body['name'] ?? null;
 			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? $source_branch;
-			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, false ), null, null );
+			$this->enforce_ref_policy_for_payload( $claims, $body, $repo, $this->branch_ref( $target_branch, false ), null, null );
 			$this->json( $response, 200, $this->store->promote_ephemeral_branch( $repo, $source_branch, $target_branch, $body ) );
 			return;
 		}
@@ -181,7 +181,7 @@ class HttpApiServer {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			$ref = $body['ref'] ?? $query['ref'] ?? null;
 			if ( $ref ) {
-				$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $ref, false ), null, null );
+				$this->enforce_ref_policy_for_payload( $claims, array_merge( $query, $body ), $repo, $this->branch_ref( $ref, false ), null, null );
 			}
 			$this->store->pull_upstream( $repo, array_merge( $query, $body ) );
 			$this->json( $response, 202, array( 'message' => 'Repository sync initiated successfully' ) );
@@ -348,7 +348,7 @@ class HttpApiServer {
 				throw new ApiError( 'branch target_branch is required', 400 );
 			}
 			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? $body['ephemeral'] ?? false );
-			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $name, $target_ephemeral ), null, null );
+			$this->enforce_ref_policy_for_payload( $claims, $body, $repo, $this->branch_ref( $name, $target_ephemeral ), null, null );
 			$this->json( $response, 200, $this->store->create_branch( $repo, $name, $body['from'] ?? $body['fromRef'] ?? $body['baseRef'] ?? $body['base_ref'] ?? null, $body ) );
 			return;
 		}
@@ -359,7 +359,7 @@ class HttpApiServer {
 				throw new ApiError( 'branch name is required', 400 );
 			}
 			$target_ephemeral = $this->bool_value( $query['target_is_ephemeral'] ?? $query['targetIsEphemeral'] ?? $query['ephemeral'] ?? $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? $body['ephemeral'] ?? false );
-			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $name, $target_ephemeral ), null, null );
+			$this->enforce_ref_policy_for_payload( $claims, array_merge( $query, $body ), $repo, $this->branch_ref( $name, $target_ephemeral ), null, null );
 			$this->json( $response, 200, $this->store->delete_branch( $repo, $name, array_merge( $query, $body ) ) );
 			return;
 		}
@@ -367,7 +367,7 @@ class HttpApiServer {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			$name = rawurldecode( $parts[0] );
 			$target_ephemeral = $this->bool_value( $query['target_is_ephemeral'] ?? $query['targetIsEphemeral'] ?? $query['ephemeral'] ?? false );
-			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $name, $target_ephemeral ), null, null );
+			$this->enforce_ref_policy_for_payload( $claims, $query, $repo, $this->branch_ref( $name, $target_ephemeral ), null, null );
 			$this->json( $response, 200, $this->store->delete_branch( $repo, $name, $query ) );
 			return;
 		}
@@ -375,7 +375,7 @@ class HttpApiServer {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? $body['target'] ?? 'main';
 			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? false );
-			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
+			$this->enforce_ref_policy_for_payload( $claims, $body, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
 			$this->json( $response, 200, $this->store->merge_branch( $repo, rawurldecode( $parts[0] ), $target_branch, $body ) );
 			return;
 		}
@@ -432,7 +432,7 @@ class HttpApiServer {
 			$metadata = $this->commit_request_metadata( $body );
 			$target_branch = $metadata['targetBranch'] ?? $metadata['target_branch'] ?? null;
 			if ( $target_branch ) {
-				$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $this->bool_value( $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false ) ), null, null );
+				$this->enforce_ref_policy_for_payload( $claims, $metadata, $repo, $this->branch_ref( $target_branch, $this->bool_value( $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false ) ), null, null );
 			}
 			$this->json( $response, 201, $this->store->restore_commit( $repo, $metadata['commitSha'] ?? $metadata['commit_sha'] ?? $metadata['sha'] ?? null, $target_branch, $metadata ) );
 			return;
@@ -441,7 +441,7 @@ class HttpApiServer {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			$target_branch = $body['targetBranch'] ?? $body['target_branch'] ?? null;
 			if ( $target_branch ) {
-				$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? $body['ephemeral'] ?? false ) ), null, null );
+				$this->enforce_ref_policy_for_payload( $claims, $body, $repo, $this->branch_ref( $target_branch, $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? $body['ephemeral'] ?? false ) ), null, null );
 			}
 			$this->json( $response, 200, $this->store->reset_commits( $repo, $body['commitSha'] ?? $body['commit_sha'] ?? $body['sha'] ?? null, $body['targetBranch'] ?? $body['target_branch'] ?? null, $body ) );
 			return;
@@ -552,14 +552,14 @@ class HttpApiServer {
 			if ( ! isset( $body['target'] ) || ! is_string( $body['target'] ) || '' === trim( $body['target'] ) ) {
 				throw new ApiError( 'tag target is required', 400 );
 			}
-			$this->enforce_ref_policy( $claims, $repo, 'refs/tags/' . $body['name'], null, null );
+			$this->enforce_ref_policy_for_payload( $claims, $body, $repo, 'refs/tags/' . $body['name'], null, null );
 			$this->json( $response, 200, $this->store->create_tag( $repo, $body['name'], $body['target'], $body ) );
 			return;
 		}
 		if ( 'DELETE' === $method && ( isset( $parts[0] ) || isset( $body['name'] ) || isset( $query['name'] ) ) ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			$name = isset( $parts[0] ) ? rawurldecode( $parts[0] ) : ( $body['name'] ?? $query['name'] );
-			$this->enforce_ref_policy( $claims, $repo, 'refs/tags/' . $name, null, null );
+			$this->enforce_ref_policy_for_payload( $claims, array_merge( $query, $body ), $repo, 'refs/tags/' . $name, null, null );
 			$this->json( $response, 200, $this->store->delete_tag( $repo, $name ) );
 			return;
 		}
@@ -578,10 +578,11 @@ class HttpApiServer {
 			return;
 		}
 		if ( 'POST' === $method || 'PUT' === $method || 'PATCH' === $method ) {
-			$this->authenticate( $request, $repo, 'git:write' );
+			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			if ( ! is_string( $sha ) || '' === trim( $sha ) ) {
 				throw new ApiError( 'note sha is required', 400 );
 			}
+			$this->enforce_ref_policy_for_payload( $claims, $body, $repo, 'refs/notes/commits', null, null );
 			$action = strtolower( (string) ( $body['action'] ?? '' ) );
 			if ( 'remove' === $action || 'delete' === $action ) {
 				$this->json( $response, 201, $this->store->delete_note( $repo, $sha, $body ) );
@@ -592,10 +593,11 @@ class HttpApiServer {
 			return;
 		}
 		if ( 'DELETE' === $method ) {
-			$this->authenticate( $request, $repo, 'git:write' );
+			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			if ( ! is_string( $sha ) || '' === trim( $sha ) ) {
 				throw new ApiError( 'note sha is required', 400 );
 			}
+			$this->enforce_ref_policy_for_payload( $claims, $body, $repo, 'refs/notes/commits', null, null );
 			$this->json( $response, 201, $this->store->delete_note( $repo, $sha, $body ) );
 			return;
 		}
@@ -1097,7 +1099,7 @@ class HttpApiServer {
 			return;
 		}
 		$target_ephemeral = $this->bool_value( $metadata['target_is_ephemeral'] ?? $metadata['targetIsEphemeral'] ?? $metadata['ephemeral'] ?? false );
-		$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
+		$this->enforce_ref_policy_for_payload( $claims, $metadata, $repo, $this->branch_ref( $target_branch, $target_ephemeral ), null, null );
 	}
 
 	private function commit_request_metadata( $body ) {
@@ -1109,6 +1111,29 @@ class HttpApiServer {
 		if ( $error ) {
 			throw new ApiError( $error, 403 );
 		}
+	}
+
+	private function enforce_ref_policy_for_payload( $claims, $payload, $repo, $ref_name, $old_oid = null, $new_oid = null ) {
+		$this->enforce_ref_policy( $claims, $repo, $ref_name, $old_oid, $new_oid );
+		$policies = $this->payload_ref_policies( $payload );
+		if ( null === $policies ) {
+			return;
+		}
+		$this->enforce_ref_policy( array( 'refPolicies' => $policies ), $repo, $ref_name, $old_oid, $new_oid );
+	}
+
+	private function payload_ref_policies( $payload ) {
+		if ( ! is_array( $payload ) ) {
+			return null;
+		}
+		if ( array_key_exists( 'refPolicies', $payload ) ) {
+			return $payload['refPolicies'];
+		}
+		if ( array_key_exists( 'ref_policies', $payload ) ) {
+			return $payload['ref_policies'];
+		}
+
+		return null;
 	}
 
 	private function bool_value( $value ) {
