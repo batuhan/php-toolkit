@@ -340,6 +340,9 @@ class HttpApiServer {
 		if ( 'POST' === $method && ( empty( $parts ) || ( isset( $parts[0] ) && 'create' === $parts[0] ) ) ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			$name = $body['name'] ?? $body['branch'] ?? $body['targetBranch'] ?? $body['target_branch'] ?? null;
+			if ( ! is_string( $name ) || '' === trim( $name ) ) {
+				throw new ApiError( 'branch target_branch is required', 400 );
+			}
 			$target_ephemeral = $this->bool_value( $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? $body['ephemeral'] ?? false );
 			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $name, $target_ephemeral ), null, null );
 			$this->json( $response, 200, $this->store->create_branch( $repo, $name, $body['from'] ?? $body['fromRef'] ?? $body['baseRef'] ?? $body['base_ref'] ?? null, $body ) );
@@ -348,6 +351,9 @@ class HttpApiServer {
 		if ( 'DELETE' === $method && empty( $parts ) ) {
 			$claims = $this->authenticate( $request, $repo, 'git:write' );
 			$name = $query['name'] ?? $query['branch'] ?? $query['targetBranch'] ?? $query['target_branch'] ?? $body['name'] ?? $body['branch'] ?? null;
+			if ( ! is_string( $name ) || '' === trim( $name ) ) {
+				throw new ApiError( 'branch name is required', 400 );
+			}
 			$target_ephemeral = $this->bool_value( $query['target_is_ephemeral'] ?? $query['targetIsEphemeral'] ?? $query['ephemeral'] ?? $body['target_is_ephemeral'] ?? $body['targetIsEphemeral'] ?? $body['ephemeral'] ?? false );
 			$this->enforce_ref_policy( $claims, $repo, $this->branch_ref( $name, $target_ephemeral ), null, null );
 			$this->json( $response, 200, $this->store->delete_branch( $repo, $name, array_merge( $query, $body ) ) );

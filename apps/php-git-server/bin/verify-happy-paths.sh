@@ -1121,6 +1121,13 @@ file_header_branch="file-header-parity"
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
+	-d '{"base_ref":"main"}')" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "branch target_branch is required" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
+	-X POST \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
 	-d "{\"target_branch\":\"$file_header_branch\",\"base_ref\":\"main\"}")" == "200" ]]
 [[ "$(json_value target_branch < "$tmp_root/response.txt")" == "$file_header_branch" ]]
 [[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
@@ -1599,6 +1606,12 @@ feature_branch_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
 	-H 'Content-Type: application/json' \
 	-d '{"target_branch":"delete-me","base_ref":"main"}')" == "200" ]]
 [[ "$(json_value message < "$tmp_root/response.txt")" == "branch created" ]]
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" \
+	-X DELETE \
+	-H "$auth_header" \
+	-H 'Content-Type: application/json' \
+	-d '{"ephemeral":false}')" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "branch name is required" ]]
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" \
 	-X DELETE \
 	-H "$auth_header" \
