@@ -412,4 +412,50 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 			)
 		);
 	}
+
+	public function test_public_upstream_auth_never_pushes_back() {
+		$store = new RepositoryStore( sys_get_temp_dir() . '/php-git-server-test-' . uniqid() );
+		$method = new ReflectionMethod( RepositoryStore::class, 'should_push_upstream' );
+		$method->setAccessible( true );
+
+		$this->assertFalse(
+			$method->invoke(
+				$store,
+				array(
+					'auth'        => array( 'authType' => 'public' ),
+					'pushOnWrite' => true,
+				)
+			)
+		);
+
+		$this->assertFalse(
+			$method->invoke(
+				$store,
+				array(
+					'auth' => array( 'auth_type' => 'public' ),
+					'mode' => 'read-write',
+				)
+			)
+		);
+
+		$this->assertFalse(
+			$method->invoke(
+				$store,
+				array(
+					'authType'     => 'public',
+					'writeThrough' => 'true',
+				)
+			)
+		);
+
+		$this->assertTrue(
+			$method->invoke(
+				$store,
+				array(
+					'auth'        => array( 'auth_type' => 'jwt' ),
+					'pushOnWrite' => true,
+				)
+			)
+		);
+	}
 }

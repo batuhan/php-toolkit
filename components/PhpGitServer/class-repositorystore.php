@@ -2671,6 +2671,10 @@ class RepositoryStore {
 	}
 
 	private function should_push_upstream( $base_repo ) {
+		if ( $this->is_public_upstream_auth( $base_repo ) ) {
+			return false;
+		}
+
 		foreach ( array( 'push', 'push_on_write', 'pushOnWrite', 'forward_push', 'forwardPush', 'write_through', 'writeThrough' ) as $key ) {
 			if ( $this->bool_option( $base_repo, $key ) ) {
 				return true;
@@ -2681,6 +2685,19 @@ class RepositoryStore {
 		);
 
 		return in_array( $mode, array( 'push', 'push-on-write', 'read-write', 'read_write', 'mirror-write', 'mirror_write' ), true );
+	}
+
+	private function is_public_upstream_auth( $base_repo ) {
+		$auth = $base_repo['auth'] ?? null;
+		if ( is_array( $auth ) ) {
+			$auth_type = $auth['auth_type'] ?? $auth['authType'] ?? null;
+			if ( 'public' === strtolower( (string) $auth_type ) ) {
+				return true;
+			}
+		}
+
+		$auth_type = $base_repo['auth_type'] ?? $base_repo['authType'] ?? null;
+		return 'public' === strtolower( (string) $auth_type );
 	}
 
 	private function branch_ref( $branch, $ephemeral = false ) {
