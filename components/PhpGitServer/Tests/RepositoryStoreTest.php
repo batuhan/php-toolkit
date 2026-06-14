@@ -123,6 +123,60 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$this->assertArrayNotHasKey( 'token', $credential );
 	}
 
+	public function test_list_repos_uses_opaque_cursor_pagination() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/alpha', array( 'default_branch' => 'main' ) );
+		$store->create_repo( 'team/beta', array( 'default_branch' => 'main' ) );
+
+		$first = $store->list_repos( array( 'limit' => 1 ) );
+
+		$this->assertTrue( $first['has_more'] );
+		$this->assertSame( 'team/alpha', $first['repos'][0]['repo_id'] );
+		$this->assertArrayHasKey( 'next_cursor', $first );
+		$this->assertNotSame( '1', $first['next_cursor'] );
+		$this->assertMatchesRegularExpression( '/^[A-Za-z0-9_-]+$/', $first['next_cursor'] );
+
+		$second = $store->list_repos(
+			array(
+				'limit'  => 1,
+				'cursor' => $first['next_cursor'],
+			)
+		);
+
+		$this->assertFalse( $second['has_more'] );
+		$this->assertSame( 'team/beta', $second['repos'][0]['repo_id'] );
+		$this->assertArrayNotHasKey( 'next_cursor', $second );
+	}
+
+	public function test_list_repos_still_accepts_legacy_numeric_cursors() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/alpha', array( 'default_branch' => 'main' ) );
+		$store->create_repo( 'team/beta', array( 'default_branch' => 'main' ) );
+
+		$page = $store->list_repos(
+			array(
+				'limit'  => 1,
+				'cursor' => '1',
+			)
+		);
+
+		$this->assertFalse( $page['has_more'] );
+		$this->assertSame( 'team/beta', $page['repos'][0]['repo_id'] );
+	}
+
+	public function test_list_repos_rejects_invalid_cursors() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/alpha', array( 'default_branch' => 'main' ) );
+
+		$this->expectException( WordPress\PhpGitServer\ApiError::class );
+		$this->expectExceptionMessage( 'invalid cursor' );
+
+		$store->list_repos( array( 'cursor' => 'not-a-valid-cursor' ) );
+	}
+
 	public function test_lfs_object_upload_rejects_oid_mismatch() {
 		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
 		$store = new RepositoryStore( $root );

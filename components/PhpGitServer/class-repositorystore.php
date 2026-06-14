@@ -128,7 +128,7 @@ class RepositoryStore {
 	public function list_repos( $options = array() ) {
 		$q      = strtolower( trim( (string) ( $options['q'] ?? '' ) ) );
 		$limit  = min( 100, max( 1, (int) ( $options['limit'] ?? 20 ) ) );
-		$cursor = (int) ( $options['cursor'] ?? 0 );
+		$cursor = $this->repo_cursor_offset( $options['cursor'] ?? '' );
 		$ids    = array();
 		foreach ( scandir( $this->root . '/repos' ) as $entry ) {
 			if ( '.' === $entry || '..' === $entry ) {
@@ -163,10 +163,42 @@ class RepositoryStore {
 			'has_more'    => $has_more,
 		);
 		if ( $has_more ) {
-			$result['next_cursor'] = (string) $next;
+			$result['next_cursor'] = $this->repo_next_cursor( $next, $page );
 		}
 
 		return $result;
+	}
+
+	private function repo_cursor_offset( $cursor ) {
+		$cursor = trim( (string) $cursor );
+		if ( '' === $cursor ) {
+			return 0;
+		}
+		if ( ctype_digit( $cursor ) ) {
+			return (int) $cursor;
+		}
+
+		$padded = strtr( $cursor, '-_', '+/' );
+		$padding = strlen( $padded ) % 4;
+		if ( $padding ) {
+			$padded .= str_repeat( '=', 4 - $padding );
+		}
+		$decoded = base64_decode( $padded, true );
+		if ( false !== $decoded && preg_match( '/^([0-9]+)(?:\\|.*)?$/', $decoded, $matches ) ) {
+			return (int) $matches[1];
+		}
+
+		throw new ApiError( 'invalid cursor', 400 );
+	}
+
+	private function repo_next_cursor( $offset, $page ) {
+		$last = end( $page );
+		$payload = (string) $offset;
+		if ( is_string( $last ) && '' !== $last ) {
+			$payload .= '|' . $last;
+		}
+
+		return rtrim( strtr( base64_encode( $payload ), '+/', '-_' ), '=' );
 	}
 
 	public function list_branches( $id, $options = array() ) {

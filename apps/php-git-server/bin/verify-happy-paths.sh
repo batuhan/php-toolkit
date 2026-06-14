@@ -1151,6 +1151,18 @@ auth_header="Authorization: Bearer $jwt"
 [[ "$(json_has_field nextCursor < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_has_field hasMore < "$tmp_root/response.txt")" == "false" ]]
 
+[[ "$(status_code "$base_url/api/repos?q=e2e%2F&limit=1" -H "$auth_header")" == "200" ]]
+repo_next_cursor="$(json_value next_cursor < "$tmp_root/response.txt")"
+[[ "$repo_next_cursor" =~ ^[A-Za-z0-9_-]+$ ]]
+if [[ "$repo_next_cursor" =~ ^[0-9]+$ ]]; then
+	echo "repo list next_cursor should be opaque, not a numeric offset" >&2
+	exit 1
+fi
+[[ "$(status_code "$base_url/api/repos?q=e2e%2F&limit=1&cursor=$repo_next_cursor" -H "$auth_header")" == "200" ]]
+[[ "$(json_array_length repos < "$tmp_root/response.txt")" == "1" ]]
+[[ "$(status_code "$base_url/api/repos?cursor=not-a-valid-cursor" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "invalid cursor" ]]
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
 [[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 [[ "$(json_value url < "$tmp_root/response.txt")" == "$api_repo_id" ]]
