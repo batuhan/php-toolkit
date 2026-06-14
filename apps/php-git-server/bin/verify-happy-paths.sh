@@ -54,6 +54,15 @@ status_code() {
 	printf '%s' "$code"
 }
 
+assert_no_admin_cookie_header() {
+	local file="$1"
+	local message="$2"
+	if grep -qi '^Set-Cookie: PHPGITADMINSESSID=' "$file"; then
+		echo "$message" >&2
+		exit 1
+	fi
+}
+
 curl_method() {
 	local method="GET"
 	local index
@@ -719,6 +728,7 @@ grep -qi 'Location: /admin' "$admin_headers"
 : > "$tmp_root/response.txt"
 [[ "$(curl -sS -D "$problem_headers" -o "$tmp_root/response.txt" -w '%{http_code}' "$base_url/api/repos" -b "$admin_cookie")" == "401" ]]
 grep -qi '^Content-Type: application/problem+json' "$problem_headers"
+assert_no_admin_cookie_header "$problem_headers" "API route issued an admin session cookie"
 [[ "$(json_value type < "$tmp_root/response.txt")" == "about:blank" ]]
 [[ "$(json_value title < "$tmp_root/response.txt")" == "Unauthorized" ]]
 [[ "$(json_value status < "$tmp_root/response.txt")" == "401" ]]
@@ -931,6 +941,7 @@ no_exp_token="$(
 
 : > "$git_headers"
 [[ "$(status_code "$base_url/$repo_id/info/refs?service=git-upload-pack" -D "$git_headers" -u "auth:$key")" == "200" ]]
+assert_no_admin_cookie_header "$git_headers" "Git upload-pack advertisement issued an admin session cookie"
 grep -qi '^Content-Type: application/x-git-upload-pack-advertisement' "$git_headers"
 grep -qi '^Cache-Control: no-cache' "$git_headers"
 grep -qi '^Git-Protocol: version=2' "$git_headers"
@@ -2931,6 +2942,7 @@ grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 	-X POST \
 	-H 'Content-Type: application/vnd.git-lfs+json' \
 	-d '{"operation":"download","objects":[{"oid":"not-a-sha","size":1}]}' )" == "422" ]]
+assert_no_admin_cookie_header "$git_headers" "LFS batch route issued an admin session cookie"
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value message < "$tmp_root/response.txt")" == "invalid lfs object" ]]
 
