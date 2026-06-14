@@ -2353,9 +2353,9 @@ class RepositoryStore {
 		$signature = hash_hmac( 'sha256', $timestamp . '.' . $body, $secret );
 		$headers = array(
 			'Content-Type: application/json',
-			'User-Agent: Pierre-Webhook/1.0',
-			'X-Pierre-Event: ' . $event,
-			'X-Pierre-Signature: t=' . $timestamp . ',sha256=' . $signature,
+			'User-Agent: PHP-Git-Server-Webhook/1.0',
+			'X-PHP-Git-Server-Event: ' . $event,
+			'X-PHP-Git-Server-Signature: t=' . $timestamp . ',sha256=' . $signature,
 		);
 		$status = 0;
 		$error = null;

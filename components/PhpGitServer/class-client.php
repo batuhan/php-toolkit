@@ -178,7 +178,7 @@ class Client {
 		if ( ! is_string( $signature_header ) || '' === trim( $signature_header ) ) {
 			return array(
 				'valid' => false,
-				'error' => 'Missing or invalid X-Pierre-Signature header',
+				'error' => 'Missing or invalid X-PHP-Git-Server-Signature header',
 			);
 		}
 		$parsed = self::parse_signature_header( $signature_header );
@@ -226,9 +226,15 @@ class Client {
 	}
 
 	public static function validate_webhook( $payload, $headers, $secret, $options = array() ) {
-		$signature_header = self::header_value( $headers, 'x-pierre-signature' );
+		$signature_header = self::header_value( $headers, 'x-php-git-server-signature' );
+		if ( null === $signature_header ) {
+			$signature_header = self::header_value( $headers, 'x-pierre-signature' );
+		}
 		$result = self::validate_webhook_signature( $payload, $signature_header, $secret, $options );
-		$event_type = self::header_value( $headers, 'x-pierre-event' );
+		$event_type = self::header_value( $headers, 'x-php-git-server-event' );
+		if ( null === $event_type ) {
+			$event_type = self::header_value( $headers, 'x-pierre-event' );
+		}
 		if ( $event_type ) {
 			$result['eventType'] = $event_type;
 			$result['event_type'] = $event_type;
