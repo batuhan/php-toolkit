@@ -54,6 +54,7 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		);
 
 		$this->assertSame( 'basic', $response['transfer'] );
+		$this->assertSame( 'sha256', $response['hash_algo'] );
 		$this->assertSame( $oid, $response['objects'][0]['oid'] );
 		$this->assertSame( 18, $response['objects'][0]['size'] );
 		$this->assertSame( array( 'code' => 404, 'message' => 'Object does not exist' ), $response['objects'][0]['error'] );
@@ -82,6 +83,7 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		);
 
 		$this->assertSame( $oid, $response['objects'][0]['oid'] );
+		$this->assertSame( 'sha256', $response['hash_algo'] );
 		$this->assertSame( strlen( $bytes ), $response['objects'][0]['size'] );
 		$this->assertArrayNotHasKey( 'actions', $response['objects'][0] );
 		$this->assertArrayNotHasKey( 'error', $response['objects'][0] );

@@ -1890,7 +1890,7 @@ class RepositoryStore {
 			$result[] = $entry;
 		}
 
-		return array( 'transfer' => 'basic', 'objects' => $result );
+		return array( 'transfer' => 'basic', 'objects' => $result, 'hash_algo' => 'sha256' );
 	}
 
 	public function put_lfs_object( $id, $oid, $bytes ) {

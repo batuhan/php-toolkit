@@ -2986,6 +2986,7 @@ grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 	-H 'Content-Type: application/vnd.git-lfs+json' \
 	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value hash_algo < "$tmp_root/response.txt")" == "sha256" ]]
 grep -q "\"oid\":\"$lfs_oid\"" "$tmp_root/response.txt"
 [[ "$(json_value objects.0.actions.upload.header.Content-Type < "$tmp_root/response.txt")" == "application/octet-stream" ]]
 
@@ -3047,6 +3048,7 @@ grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 	-H 'Content-Type: application/vnd.git-lfs+json' \
 	-d "{\"operation\":\"download\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value hash_algo < "$tmp_root/response.txt")" == "sha256" ]]
 grep -q 'download' "$tmp_root/response.txt"
 [[ "$(json_value objects.0.actions.download.href < "$tmp_root/response.txt")" == "$base_url/$api_repo_id.git/info/lfs/objects/$lfs_oid" ]]
 
