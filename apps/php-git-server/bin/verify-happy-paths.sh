@@ -3057,6 +3057,13 @@ printf '%s' "$lfs_body" > "$tmp_root/lfs-object.txt"
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/$lfs_oid" \
 	-D "$git_headers" \
 	-u "auth:$key" \
+	-I)" == "200" ]]
+grep -qi '^Content-Type: application/octet-stream' "$git_headers"
+grep -qi "^Content-Length: ${#lfs_body}" "$git_headers"
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/$lfs_oid" \
+	-D "$git_headers" \
+	-u "auth:$key" \
 	-X DELETE)" == "501" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]

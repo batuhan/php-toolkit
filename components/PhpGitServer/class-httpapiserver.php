@@ -766,6 +766,15 @@ class HttpApiServer {
 				$response->close_writing();
 				return;
 			}
+			if ( 'HEAD' === $method ) {
+				$this->authenticate( $request, $repo_id, 'git:read' );
+				$metadata = $this->store->get_lfs_object_metadata( $repo_id, $matches[1] );
+				$response->send_http_code( 200 );
+				$response->send_header( 'Content-Type', 'application/octet-stream' );
+				$response->send_header( 'Content-Length', $metadata['size'] );
+				$response->close_writing();
+				return;
+			}
 			$this->authenticate( $request, $repo_id, in_array( $method, array( 'GET', 'HEAD' ), true ) ? 'git:read' : 'git:write' );
 			throw new ApiError( 'lfs method not implemented', 501 );
 		}

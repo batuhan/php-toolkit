@@ -1917,6 +1917,18 @@ class RepositoryStore {
 		return file_get_contents( $path );
 	}
 
+	public function get_lfs_object_metadata( $id, $oid ) {
+		$path = $this->lfs_path( $id, $oid );
+		if ( ! file_exists( $path ) ) {
+			throw new ApiError( 'lfs object not found', 404 );
+		}
+
+		return array(
+			'oid'  => $oid,
+			'size' => filesize( $path ),
+		);
+	}
+
 	public function create_lfs_lock( $id, $body, $owner ) {
 		$path = $this->normalize_lfs_lock_path( $body['path'] ?? null );
 		$metadata = $this->read_metadata( $id );
