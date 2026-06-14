@@ -842,6 +842,24 @@ RESPONSE
 		$this->assertStringNotContainsString( 'application/x-git-', $headers['Content-Type'] ?? '' );
 	}
 
+	public function test_upload_pack_post_returns_smart_http_result_content_type() {
+		$response = $this->response_writer();
+		$request  = GitProtocolEncoderPipe::encode_packet_lines(
+			array(
+				"command=ls-refs\n",
+				'0000',
+			)
+		);
+
+		$this->server->handle_request( '/git-upload-pack', $request, $response );
+
+		$headers = $response->get_buffered_headers();
+		$this->assertSame( 200, $response->http_code );
+		$this->assertSame( 'application/x-git-upload-pack-result', $headers['Content-Type'] ?? null );
+		$this->assertSame( 'no-cache', $headers['Cache-Control'] ?? null );
+		$this->assertSame( 'version=2', $headers['Git-Protocol'] ?? null );
+	}
+
 	public function test_unknown_smart_info_refs_service_returns_forbidden() {
 		$response = $this->response_writer();
 

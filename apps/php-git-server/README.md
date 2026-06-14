@@ -69,6 +69,14 @@ apps/php-git-server/bin/verify-happy-paths.sh
 
 It starts the compose stack, creates a temporary `e2e/*` key, verifies auth error responses, pushes to an extensionless `http://auth@.../{repo}` remote, clones the repository back, and covers API happy paths for repositories, JWT exchange, commits, files, grep, branches, tags, notes, credentials, and LFS upload/download.
 
+Run the focused Git smart-HTTP compatibility verifier:
+
+```bash
+apps/php-git-server/bin/verify-git-http-compat.sh
+```
+
+It records Git curl traces for clone, push, pull, unauthenticated access, unknown services, and `.git` suffix remotes, then checks the same HTTP-level contract Git clients expect: Basic auth challenges, protocol v2 headers, smart service advertisements, and upload-pack/receive-pack content types.
+
 Verify the current tree and branch-only commits do not reintroduce legacy product naming:
 
 ```bash

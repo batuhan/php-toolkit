@@ -74,6 +74,7 @@ class GitEndpoint {
 				break;
 			case '/git-upload-pack':
 				$this->send_protocol_v2_headers( $http_response, 'git-upload-pack' );
+				$http_response->send_header( 'Content-Type', 'application/x-git-upload-pack-result' );
 				$parsed = $this->parse_message( $request_bytes );
 				switch ( $parsed['capabilities']['command'] ) {
 					case 'ls-refs':
