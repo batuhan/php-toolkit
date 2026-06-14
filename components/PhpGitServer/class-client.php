@@ -105,6 +105,61 @@ class Client {
 		return $this->delete_repo( $repo_id );
 	}
 
+	public function create_git_credential( $options ) {
+		$repo_id = $options['repoId'] ?? $options['repo_id'] ?? $options['repo'] ?? null;
+		if ( null === $repo_id || '' === (string) $repo_id ) {
+			throw new \InvalidArgumentException( 'repoId is required' );
+		}
+		$body = $options;
+		unset( $body['repoId'], $body['repo_id'], $body['repo'], $body['id'] );
+
+		return $this->credential_response(
+			$this->request( 'POST', '/repos/' . $this->repo_path_id( $repo_id ) . '/git-credentials', $body, $this->generate_jwt( $repo_id, array( 'repo:write' ) ) )
+		);
+	}
+
+	public function createGitCredential( $options ) {
+		return $this->create_git_credential( $options );
+	}
+
+	public function update_git_credential( $options ) {
+		$repo_id = $options['repoId'] ?? $options['repo_id'] ?? $options['repo'] ?? null;
+		$id      = $options['id'] ?? $options['credentialId'] ?? $options['credential_id'] ?? null;
+		if ( null === $repo_id || '' === (string) $repo_id ) {
+			throw new \InvalidArgumentException( 'repoId is required' );
+		}
+		if ( null === $id || '' === (string) $id ) {
+			throw new \InvalidArgumentException( 'id is required' );
+		}
+		$body = $options;
+		unset( $body['repoId'], $body['repo_id'], $body['repo'], $body['id'], $body['credentialId'], $body['credential_id'] );
+
+		return $this->credential_response(
+			$this->request( 'PUT', '/repos/' . $this->repo_path_id( $repo_id ) . '/git-credentials/' . rawurlencode( $id ), $body, $this->generate_jwt( $repo_id, array( 'repo:write' ) ) )
+		);
+	}
+
+	public function updateGitCredential( $options ) {
+		return $this->update_git_credential( $options );
+	}
+
+	public function delete_git_credential( $options ) {
+		$repo_id = $options['repoId'] ?? $options['repo_id'] ?? $options['repo'] ?? null;
+		$id      = $options['id'] ?? $options['credentialId'] ?? $options['credential_id'] ?? null;
+		if ( null === $repo_id || '' === (string) $repo_id ) {
+			throw new \InvalidArgumentException( 'repoId is required' );
+		}
+		if ( null === $id || '' === (string) $id ) {
+			throw new \InvalidArgumentException( 'id is required' );
+		}
+
+		return $this->request( 'DELETE', '/repos/' . $this->repo_path_id( $repo_id ) . '/git-credentials/' . rawurlencode( $id ), null, $this->generate_jwt( $repo_id, array( 'repo:write' ) ) );
+	}
+
+	public function deleteGitCredential( $options ) {
+		return $this->delete_git_credential( $options );
+	}
+
 	public function request_repo( $repo_id, $method, $path, $body = null, $scopes = array( 'git:read' ) ) {
 		return $this->request( $method, '/repos/' . $this->repo_path_id( $repo_id ) . $path, $body, $this->generate_jwt( $repo_id, $scopes ) );
 	}
@@ -428,6 +483,14 @@ class Client {
 		unset( $base_repo['id'] );
 
 		return $base_repo;
+	}
+
+	private function credential_response( $data ) {
+		if ( isset( $data['created_at'] ) && ! isset( $data['createdAt'] ) ) {
+			$data['createdAt'] = $data['created_at'];
+		}
+
+		return $data;
 	}
 
 	private function repo_path_id( $repo_id ) {

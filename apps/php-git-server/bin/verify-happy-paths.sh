@@ -2369,7 +2369,7 @@ $client = new Client(
 		'baseUrl' => getenv( 'PHP_GIT_SERVER_SDK_BASE' ),
 	)
 );
-$client_methods = array( 'generateJwt', 'createRepo', 'findOne', 'listRepos', 'updateRepo', 'deleteRepo', 'remoteUrl' );
+$client_methods = array( 'generateJwt', 'createRepo', 'findOne', 'listRepos', 'updateRepo', 'deleteRepo', 'createGitCredential', 'updateGitCredential', 'deleteGitCredential', 'remoteUrl' );
 foreach ( $client_methods as $method ) {
 	$assert( method_exists( $client, $method ), 'SDK client missing documented method ' . $method );
 }
@@ -2506,6 +2506,43 @@ $sdk_fork->deleteRepo();
 $assert( str_contains( $repo->get_import_remote_url(), '+import.git' ), 'SDK import URL missing namespace suffix' );
 $assert( str_contains( $repo->get_ephemeral_remote_url(), '+ephemeral.git' ), 'SDK ephemeral URL missing namespace suffix' );
 $assert( str_contains( $repo->getRemoteURL( array( 'refPolicies' => array( array( 'pattern' => 'main', 'ops' => array( 'no-push' ) ) ) ) ), '.git' ), 'SDK remote URL was not generated' );
+
+$top_level_credential = $client->createGitCredential(
+	array(
+		'repoId'   => getenv( 'PHP_GIT_SERVER_SDK_REPO' ),
+		'username' => 'git',
+		'password' => 'sdk-top-level-secret',
+	)
+);
+$assert( preg_match( '/^ggc_[0-9a-f]{16}$/', $top_level_credential['id'] ?? '' ) === 1, 'SDK top-level createGitCredential returned wrong ID shape' );
+$assert( ! empty( $top_level_credential['createdAt'] ?? '' ), 'SDK top-level createGitCredential omitted createdAt alias' );
+$top_level_updated = $client->updateGitCredential(
+	array(
+		'repoId'   => getenv( 'PHP_GIT_SERVER_SDK_REPO' ),
+		'id'       => $top_level_credential['id'],
+		'username' => 'git',
+		'password' => 'sdk-top-level-rotated-secret',
+	)
+);
+$assert( ( $top_level_updated['id'] ?? '' ) === $top_level_credential['id'], 'SDK top-level updateGitCredential returned wrong ID' );
+$client->deleteGitCredential( array( 'repoId' => getenv( 'PHP_GIT_SERVER_SDK_REPO' ), 'id' => $top_level_credential['id'] ) );
+
+$repo_credential = $repo->createGitCredential(
+	array(
+		'username' => 'git',
+		'password' => 'sdk-repo-secret',
+	)
+);
+$assert( preg_match( '/^ggc_[0-9a-f]{16}$/', $repo_credential['id'] ?? '' ) === 1, 'SDK repository createGitCredential returned wrong ID shape' );
+$repo_credential_update = $repo->updateGitCredential(
+	$repo_credential['id'],
+	array(
+		'username' => 'git',
+		'password' => 'sdk-repo-rotated-secret',
+	)
+);
+$assert( ( $repo_credential_update['id'] ?? '' ) === $repo_credential['id'], 'SDK repository updateGitCredential returned wrong ID' );
+$repo->deleteGitCredential( $repo_credential['id'] );
 
 $encoded_repo = $client->findOne( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_ENCODED_REPO' ) ) );
 $assert( null !== $encoded_repo, 'SDK findOne did not URL-encode slashful repository IDs' );

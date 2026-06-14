@@ -477,16 +477,26 @@ class RemoteRepository {
 		return $this->delete_note( $sha );
 	}
 
-	public function create_git_credential( $name, $credential ) {
-		return $this->update_git_credential( $name, $credential );
+	public function create_git_credential( $options, $credential = null ) {
+		if ( ! is_array( $options ) ) {
+			$username = $options;
+			$options = is_array( $credential ) ? $credential : array( 'password' => $credential );
+			if ( ! isset( $options['username'] ) ) {
+				$options['username'] = $username;
+			}
+		}
+		$options['repoId'] = $this->id;
+
+		return $this->client->create_git_credential( $options );
 	}
 
-	public function createGitCredential( $name, $credential ) {
-		return $this->create_git_credential( $name, $credential );
+	public function createGitCredential( $options, $credential = null ) {
+		return $this->create_git_credential( $options, $credential );
 	}
 
 	public function update_git_credential( $name, $credential ) {
-		return $this->client->request_repo( $this->id, 'PUT', '/git-credentials/' . rawurlencode( $name ), $credential, array( 'repo:write' ) );
+		$credential = is_array( $credential ) ? $credential : array( 'password' => $credential );
+		return $this->client->update_git_credential( array_merge( $credential, array( 'repoId' => $this->id, 'id' => $name ) ) );
 	}
 
 	public function updateGitCredential( $name, $credential ) {
@@ -494,7 +504,7 @@ class RemoteRepository {
 	}
 
 	public function delete_git_credential( $name ) {
-		return $this->client->request_repo( $this->id, 'DELETE', '/git-credentials/' . rawurlencode( $name ), null, array( 'repo:write' ) );
+		return $this->client->delete_git_credential( array( 'repoId' => $this->id, 'id' => $name ) );
 	}
 
 	public function deleteGitCredential( $name ) {
