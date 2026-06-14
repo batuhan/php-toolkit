@@ -411,8 +411,13 @@ class Client {
 		}
 		unset( $base_repo['defaultBranch'], $base_repo['upstreamHost'], $base_repo['auth']['authType'] );
 		if ( isset( $base_repo['id'] ) && ! isset( $base_repo['name'] ) ) {
-			$base_repo['operation'] = $base_repo['operation'] ?? 'fork';
-			$base_repo['name']      = $base_repo['id'];
+			$source_id                   = trim( (string) $base_repo['id'], '/' );
+			$parts                       = explode( '/', $source_id, 2 );
+			$base_repo['provider']       = $base_repo['provider'] ?? 'php-git-server';
+			$base_repo['owner']          = $base_repo['owner'] ?? ( $parts[0] ?? '' );
+			$base_repo['operation']      = $base_repo['operation'] ?? 'fork';
+			$base_repo['name']           = $parts[1] ?? $source_id;
+			$base_repo['default_branch'] = $base_repo['default_branch'] ?? 'main';
 		}
 		unset( $base_repo['id'] );
 

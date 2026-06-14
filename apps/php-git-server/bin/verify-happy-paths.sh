@@ -1379,7 +1379,7 @@ source_name="${api_repo_id#*/}"
 	-X POST \
 	-H "$http_fork_auth_header" \
 	-H 'Content-Type: application/json' \
-	-d "{\"default_branch\":\"main\",\"base_repo\":{\"provider\":\"$legacy_provider\",\"owner\":\"$source_owner\",\"name\":\"$source_name\",\"operation\":\"fork\",\"ref\":\"main\"}}")" == "200" ]]
+	-d "{\"default_branch\":\"main\",\"base_repo\":{\"provider\":\"$legacy_provider\",\"owner\":\"$source_owner\",\"name\":\"$source_name\",\"default_branch\":\"main\",\"operation\":\"fork\",\"ref\":\"main\"}}")" == "200" ]]
 [[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$http_fork_repo_id" ]]
 [[ "$(status_code "$base_url/api/repos/$http_fork_repo_id/file?path=docs/hello.txt" -H "$http_fork_auth_header")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
@@ -1411,7 +1411,7 @@ branch_policy_auth_header="Authorization: Bearer $(json_value token < "$tmp_root
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"base_ref":"main"}')" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "branch target_branch is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.target_branch is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/create" \
 	-X POST \
@@ -1857,7 +1857,7 @@ grep -qi "x-last-commit-sha: $commit_sha" "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d '{"query":{"pattern":"hello"}}')" == "400" ]]
 [[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "grep rev is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.rev is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/grep" \
 	-X POST \
@@ -1865,7 +1865,7 @@ grep -qi "x-last-commit-sha: $commit_sha" "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d '{"rev":"main","query":{}}')" == "400" ]]
 [[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "grep query.pattern is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.query.pattern is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/grep" \
 	-X POST \
@@ -1913,7 +1913,7 @@ feature_branch_sha="$(json_value commit_sha < "$tmp_root/response.txt")"
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"ephemeral":false}')" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "branch name is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.name is required" ]]
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" \
 	-X DELETE \
 	-H "$auth_header" \
@@ -2045,21 +2045,21 @@ merge_source_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"target_branch":"main","strategy":"merge"}')" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "merge source_branch is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.source_branch is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"source_branch":"feature","strategy":"merge"}')" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "merge target_branch is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.target_branch is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"source_branch":"feature","target_branch":"main"}')" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "merge strategy is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.strategy is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/merge" \
 	-X POST \
@@ -2279,7 +2279,7 @@ grep -q 'hello diff' "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d '{"include_globs":["docs/**"],"archive":{"prefix":"snapshot/"}}')" == "400" ]]
 [[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "archive ref is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.ref is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/archive" \
 	-X POST \
@@ -2640,14 +2640,14 @@ PHP
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d "{\"target\":\"$commit_sha\"}")" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "tag name is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.name is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/tags" \
 	-X POST \
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"name":"missing-target"}')" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "tag target is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.target is required" ]]
 
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
@@ -2714,7 +2714,7 @@ grep -q 'v1' "$tmp_root/response.txt"
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d '{"note":"missing sha","action":"add"}')" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "note sha is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.sha is required" ]]
 
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
@@ -2782,7 +2782,7 @@ grep -q 'reviewed again' "$tmp_root/response.txt"
 	-H "$auth_header" \
 	-H 'Content-Type: application/json' \
 	-d "{\"expected_ref_sha\":\"$notes_ref_sha\"}")" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "note sha is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.sha is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" \
 	-X DELETE \
@@ -2811,7 +2811,7 @@ grep -q 'notes ref precondition failed' "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d '{"password":"secret"}')" == "400" ]]
 [[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "credential username is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.username is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials" \
 	-X POST \
@@ -2819,7 +2819,7 @@ grep -q 'notes ref precondition failed' "$tmp_root/response.txt"
 	-H 'Content-Type: application/json' \
 	-d '{"username":"git"}')" == "400" ]]
 [[ "$(json_value status < "$tmp_root/response.txt")" == "400" ]]
-[[ "$(json_value detail < "$tmp_root/response.txt")" == "credential password is required" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "request body does not match API contract: body.password is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/git-credentials" \
 	-X POST \

@@ -882,8 +882,15 @@ class HttpApiServer {
 		if ( isset( $schema['enum'] ) && is_array( $schema['enum'] ) && ! in_array( '__legacy_name_redacted__', $schema['enum'], true ) && ! in_array( $value, $schema['enum'], true ) ) {
 			$errors[] = $path . ' is not one of the allowed enum values';
 		}
+		if ( ( is_int( $value ) || is_float( $value ) ) && array_key_exists( 'minimum', $schema ) && $value < $schema['minimum'] ) {
+			$errors[] = $path . ' is below minimum ' . $schema['minimum'];
+		}
+		if ( ( is_int( $value ) || is_float( $value ) ) && array_key_exists( 'maximum', $schema ) && $value > $schema['maximum'] ) {
+			$errors[] = $path . ' is above maximum ' . $schema['maximum'];
+		}
 
-		if ( is_array( $value ) && array_is_list( $value ) ) {
+		$is_object_schema = isset( $schema['type'] ) && ( 'object' === $schema['type'] || ( is_array( $schema['type'] ) && in_array( 'object', $schema['type'], true ) ) );
+		if ( is_array( $value ) && array_is_list( $value ) && ! $is_object_schema ) {
 			if ( isset( $schema['items'] ) && is_array( $schema['items'] ) ) {
 				foreach ( $value as $index => $item ) {
 					$errors = array_merge( $errors, $this->validate_value_against_schema( $item, $schema['items'], $path . '[' . $index . ']' ) );
@@ -894,6 +901,14 @@ class HttpApiServer {
 
 		if ( is_array( $value ) ) {
 			$properties = isset( $schema['properties'] ) && is_array( $schema['properties'] ) ? $schema['properties'] : array();
+			foreach ( $schema['required'] ?? array() as $required ) {
+				if ( ! array_key_exists( $required, $value ) ) {
+					$errors[] = $path . '.' . $required . ' is required';
+				}
+				if ( ! array_key_exists( $required, $properties ) ) {
+					$properties[ $required ] = array();
+				}
+			}
 			foreach ( $value as $key => $child ) {
 				if ( array_key_exists( $key, $properties ) ) {
 					$errors = array_merge( $errors, $this->validate_value_against_schema( $child, $properties[ $key ], $path . '.' . $key ) );

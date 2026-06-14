@@ -1,6 +1,7 @@
 <?php
 
 use PHPUnit\Framework\TestCase;
+use WordPress\PhpGitServer\Client;
 use WordPress\PhpGitServer\HttpApiServer;
 use WordPress\PhpGitServer\RepositoryStore;
 
@@ -265,6 +266,138 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$this->assertSame( 'refs/namespaces/ephemeral/refs/heads/scratch', $server_method->invoke( $server, 'refs/heads/scratch', true ) );
 		$this->assertSame( 'refs/namespaces/ephemeral/refs/heads/scratch', $server_method->invoke( $server, 'refs/namespaces/ephemeral/refs/heads/scratch', true ) );
 		$this->assertSame( 'refs/heads/scratch', $server_method->invoke( $server, 'refs/heads/scratch', false ) );
+	}
+
+	public function test_request_contract_validation_rejects_missing_required_and_out_of_bounds_values() {
+		$store  = new RepositoryStore( sys_get_temp_dir() . '/php-git-server-test-' . uniqid() );
+		$server = new HttpApiServer(
+			$store,
+			array(
+				'request_contracts' => array(
+					array(
+						'operationId' => 'create_branch',
+						'requestBody' => array(
+							'schemaByContentType' => array(
+								'application/json' => array(
+									'type'                 => 'object',
+									'additionalProperties' => false,
+									'required'             => array( 'target_branch', 'options' ),
+									'properties'           => array(
+										'target_branch' => array( 'type' => 'string' ),
+										'limit'         => array(
+											'type'    => 'integer',
+											'minimum' => 1,
+											'maximum' => 3,
+										),
+										'options'       => array(
+											'type'                 => 'object',
+											'additionalProperties' => false,
+											'required'             => array( 'depth' ),
+											'properties'           => array(
+												'depth' => array(
+													'type'    => 'integer',
+													'minimum' => 0,
+												),
+											),
+										),
+									),
+								),
+							),
+						),
+					),
+				),
+			)
+		);
+		$validate = new ReflectionMethod( HttpApiServer::class, 'validate_json_request_body' );
+		$validate->setAccessible( true );
+
+		try {
+			$validate->invoke( $server, 'create_branch', array( 'base_ref' => 'main' ) );
+			$this->fail( 'Expected a missing required field to fail request contract validation.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 400, $error->status_code );
+			$this->assertSame( 'request body does not match API contract: body.target_branch is required', $error->getMessage() );
+		}
+
+		try {
+			$validate->invoke(
+				$server,
+				'create_branch',
+				array(
+					'target_branch' => 'main',
+					'options'       => array(),
+				)
+			);
+			$this->fail( 'Expected a missing nested required field to fail request contract validation.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 400, $error->status_code );
+			$this->assertSame( 'request body does not match API contract: body.options.depth is required', $error->getMessage() );
+		}
+
+		try {
+			$validate->invoke(
+				$server,
+				'create_branch',
+				array(
+					'target_branch' => 'main',
+					'limit'         => 4,
+					'options'       => array( 'depth' => 0 ),
+				)
+			);
+			$this->fail( 'Expected an out-of-bounds value to fail request contract validation.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 400, $error->status_code );
+			$this->assertSame( 'request body does not match API contract: body.limit is above maximum 3', $error->getMessage() );
+		}
+
+		$validate->invoke(
+			$server,
+			'create_branch',
+			array(
+				'target_branch' => 'main',
+				'limit'         => 1,
+				'options'       => array( 'depth' => 0 ),
+			)
+		);
+		$this->addToAssertionCount( 1 );
+	}
+
+	public function test_client_create_repo_body_translates_internal_fork_shorthand_to_contract_shape() {
+		$client = new Client(
+			array(
+				'name' => 'test',
+				'key'  => 'unused',
+			)
+		);
+		$method = new ReflectionMethod( Client::class, 'create_repo_body' );
+		$method->setAccessible( true );
+
+		$body = $method->invoke(
+			$client,
+			array(
+				'id'            => 'team/target',
+				'defaultBranch' => 'trunk',
+				'baseRepo'      => array(
+					'id'  => 'team/source',
+					'ref' => 'release',
+				),
+			)
+		);
+
+		$this->assertArrayNotHasKey( 'id', $body );
+		$this->assertArrayNotHasKey( 'baseRepo', $body );
+		$this->assertSame( 'trunk', $body['default_branch'] );
+		$this->assertSame(
+			array(
+				'ref'            => 'release',
+				'provider'       => 'php-git-server',
+				'owner'          => 'team',
+				'operation'      => 'fork',
+				'name'           => 'source',
+				'default_branch' => 'main',
+			),
+			$body['base_repo']
+		);
 	}
 
 	public function test_fully_qualified_ephemeral_commit_stays_in_ephemeral_namespace() {
