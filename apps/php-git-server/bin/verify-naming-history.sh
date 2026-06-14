@@ -16,6 +16,11 @@ if rg -n -i "$pattern" .; then
 	exit 1
 fi
 
+if git ls-files | rg -n -i "$pattern"; then
+	echo "Forbidden product name found in tracked file paths." >&2
+	exit 1
+fi
+
 if git log --regexp-ignore-case --grep="$pattern" --extended-regexp --format='%h %s' "$base_ref..HEAD" | grep -q .; then
 	echo "Forbidden product name found in branch-only commit messages." >&2
 	git log --regexp-ignore-case --grep="$pattern" --extended-regexp --format='%h %s' "$base_ref..HEAD" >&2
@@ -23,6 +28,11 @@ if git log --regexp-ignore-case --grep="$pattern" --extended-regexp --format='%h
 fi
 
 while IFS= read -r commit; do
+	if git diff-tree --no-commit-id --name-only -r "$commit" | rg -n -i "$pattern"; then
+		echo "Forbidden product name found in paths changed by commit $commit." >&2
+		exit 1
+	fi
+
 	patch_matches="$(git show --format= -G"$pattern" "$commit" -- .)"
 	if [[ -n "$patch_matches" ]]; then
 		echo "Forbidden product name found in patch for commit $commit." >&2
