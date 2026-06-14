@@ -1176,6 +1176,28 @@ proxy_import_remote_url="$(json_value import_remote_url < "$tmp_root/response.tx
 [[ "$proxy_ephemeral_remote_url" == https://t:*"@git.example.test:8443/git/$api_repo_id+ephemeral.git" ]]
 [[ "$proxy_import_remote_url" == https://t:*"@git.example.test:8443/git/$api_repo_id+import.git" ]]
 
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-H 'X-Forwarded-Proto: https' \
+	-H 'X-Forwarded-Host: git.example.test' \
+	-H 'X-Forwarded-Port: 443' \
+	-H 'X-Forwarded-Prefix: /git' \
+	-d "{\"repo\":\"$api_repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+[[ "$(json_value remote_url < "$tmp_root/response.txt")" == "https://git.example.test/git/$api_repo_id" ]]
+
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-H 'X-Forwarded-Proto: http' \
+	-H 'X-Forwarded-Host: git.example.test' \
+	-H 'X-Forwarded-Port: 80' \
+	-H 'X-Forwarded-Prefix: /git' \
+	-d "{\"repo\":\"$api_repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+[[ "$(json_value remote_url < "$tmp_root/response.txt")" == "http://git.example.test/git/$api_repo_id" ]]
+
 auth_header="Authorization: Bearer $jwt"
 [[ "$(status_code "$base_url/api/repos?q=$api_repo_id" -H "$auth_header")" == "200" ]]
 [[ "$(json_value repos.0.repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
@@ -2979,6 +3001,19 @@ grep -q "\"oid\":\"$lfs_oid\"" "$tmp_root/response.txt"
 	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value objects.0.actions.upload.href < "$tmp_root/response.txt")" == "https://git.example.test:8443/git/$api_repo_id.git/info/lfs/objects/$lfs_oid" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-H 'X-Forwarded-Proto: https' \
+	-H 'X-Forwarded-Host: git.example.test' \
+	-H 'X-Forwarded-Port: 443' \
+	-H 'X-Forwarded-Prefix: /git' \
+	-d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$lfs_oid\",\"size\":${#lfs_body}}]}")" == "200" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value objects.0.actions.upload.href < "$tmp_root/response.txt")" == "https://git.example.test/git/$api_repo_id.git/info/lfs/objects/$lfs_oid" ]]
 
 printf '%s' "$lfs_body" > "$tmp_root/lfs-object.txt"
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/$lfs_oid" \
