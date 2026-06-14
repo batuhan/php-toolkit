@@ -334,7 +334,11 @@ class HttpApiServer {
 		}
 		if ( 'GET' === $method && isset( $parts[0] ) && 'diff' === $parts[0] ) {
 			$this->authenticate( $request, $repo, 'git:read' );
-			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['branch'] ?? null, $query['base'] ?? $query['baseBranch'] ?? null, array_merge( $query, array( 'response_shape' => 'branch_diff' ) ) ) );
+			$branch = $query['head'] ?? $query['branch'] ?? null;
+			if ( ! is_string( $branch ) || '' === trim( $branch ) ) {
+				throw new ApiError( 'branch query parameter is required', 400 );
+			}
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $branch, $query['base'] ?? $query['baseBranch'] ?? null, array_merge( $query, array( 'response_shape' => 'branch_diff' ) ) ) );
 			return;
 		}
 		if ( 'POST' === $method && ( empty( $parts ) || ( isset( $parts[0] ) && 'create' === $parts[0] ) ) ) {
@@ -382,12 +386,20 @@ class HttpApiServer {
 		$method = strtoupper( $request->method );
 		if ( 'GET' === $method && 'commit' === $resource ) {
 			$this->authenticate( $request, $repo, 'git:read' );
-			$this->json( $response, 200, array( 'commit' => $this->store->get_commit( $repo, $query['sha'] ?? $query['ref'] ?? $query['commitSha'] ?? $query['commit_sha'] ?? 'HEAD', $query ) ) );
+			$sha = $query['sha'] ?? $query['ref'] ?? $query['commitSha'] ?? $query['commit_sha'] ?? null;
+			if ( ! is_string( $sha ) || '' === trim( $sha ) ) {
+				throw new ApiError( 'commit sha is required', 400 );
+			}
+			$this->json( $response, 200, array( 'commit' => $this->store->get_commit( $repo, $sha, $query ) ) );
 			return;
 		}
 		if ( 'GET' === $method && 'diff' === $resource ) {
 			$this->authenticate( $request, $repo, 'git:read' );
-			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $query['head'] ?? $query['sha'] ?? null, $query['base'] ?? $query['baseSha'] ?? $query['base_sha'] ?? null, array_merge( $query, array( 'response_shape' => 'commit_diff' ) ) ) );
+			$sha = $query['head'] ?? $query['sha'] ?? null;
+			if ( ! is_string( $sha ) || '' === trim( $sha ) ) {
+				throw new ApiError( 'diff sha is required', 400 );
+			}
+			$this->json( $response, 200, $this->store->get_commit_diff( $repo, $sha, $query['base'] ?? $query['baseSha'] ?? $query['base_sha'] ?? null, array_merge( $query, array( 'response_shape' => 'commit_diff' ) ) ) );
 			return;
 		}
 		if ( 'GET' === $method && 'commits' === $resource && isset( $parts[0], $parts[1] ) && 'diff' === $parts[1] ) {
@@ -458,7 +470,10 @@ class HttpApiServer {
 	private function handle_files( IncomingRequest $request, ResponseWriteStream $response, $repo, $resource, $parts, $query, $body ) {
 		$method = strtoupper( $request->method );
 		$this->authenticate( $request, $repo, 'git:read' );
-		if ( 'file' === $resource && ( 'GET' === $method || 'HEAD' === $method ) && isset( $query['path'] ) ) {
+		if ( 'file' === $resource && ( 'GET' === $method || 'HEAD' === $method ) ) {
+			if ( ! isset( $query['path'] ) || ! is_string( $query['path'] ) || '' === trim( $query['path'] ) ) {
+				throw new ApiError( 'file path is required', 400 );
+			}
 			$this->stream_file( $request, $response, $repo, $query['path'], $query, 'HEAD' === $method );
 			return;
 		}
@@ -512,7 +527,10 @@ class HttpApiServer {
 			return;
 		}
 		if ( 'blame' === $resource && 'GET' === $method ) {
-			$this->json( $response, 200, $this->store->blame( $repo, $query['path'] ?? '', $query ) );
+			if ( ! isset( $query['path'] ) || ! is_string( $query['path'] ) || '' === trim( $query['path'] ) ) {
+				throw new ApiError( 'blame path is required', 400 );
+			}
+			$this->json( $response, 200, $this->store->blame( $repo, $query['path'], $query ) );
 			return;
 		}
 		unset( $body );
@@ -553,6 +571,9 @@ class HttpApiServer {
 		$sha    = rawurldecode( $parts[0] ?? ( $body['sha'] ?? $body['commitSha'] ?? $body['commit_sha'] ?? $query['sha'] ?? $query['commitSha'] ?? $query['commit_sha'] ?? '' ) );
 		if ( 'GET' === $method ) {
 			$this->authenticate( $request, $repo, 'git:read' );
+			if ( ! is_string( $sha ) || '' === trim( $sha ) ) {
+				throw new ApiError( 'note sha is required', 400 );
+			}
 			$this->json( $response, 200, $this->store->note( $repo, $sha ) );
 			return;
 		}

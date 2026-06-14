@@ -1468,6 +1468,9 @@ grep -q 'hello api' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" -H "$auth_header")" == "200" ]]
 grep -q "$commit_sha" "$tmp_root/response.txt"
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "file path is required" ]]
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt" -H "$auth_header")" == "200" ]]
 grep -q 'hello api' "$tmp_root/response.txt"
 
@@ -1475,6 +1478,8 @@ file_url="$base_url/api/repos/$api_repo_id/file?path=docs/hello.txt&ref=$file_he
 
 curl -sS -H "$auth_header" "$file_url" -o "$tmp_root/file-stream.txt"
 grep -q 'hello api' "$tmp_root/file-stream.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file" -I -H "$auth_header")" == "400" ]]
 
 [[ "$(status_code "$file_url" -I -H "$auth_header")" == "200" ]]
 grep -qi 'etag:' "$tmp_root/response.txt"
@@ -1690,6 +1695,9 @@ grep -q 'hello ephemeral' "$tmp_root/response.txt"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches" -H "$auth_header")" == "200" ]]
 grep -q 'feature' "$tmp_root/response.txt"
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/commit" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "commit sha is required" ]]
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commit?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 [[ "$(json_value commit.sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 [[ "$(json_path_has_field commit commit_sha < "$tmp_root/response.txt")" == "false" ]]
@@ -1700,6 +1708,9 @@ grep -q 'feature' "$tmp_root/response.txt"
 json_value commit.payload < "$tmp_root/response.txt" | grep -q 'author Codex <codex@example.test>'
 [[ "$(json_has_field sha < "$tmp_root/response.txt")" == "false" ]]
 
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/diff" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "diff sha is required" ]]
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/diff?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 [[ "$(json_value sha < "$tmp_root/response.txt")" == "$commit_sha" ]]
 [[ "$(json_value stats.files < "$tmp_root/response.txt")" == "1" ]]
@@ -1708,6 +1719,9 @@ json_value commit.payload < "$tmp_root/response.txt" | grep -q 'author Codex <co
 [[ "$(json_value files.0.state < "$tmp_root/response.txt")" == "A" ]]
 json_value files.0.raw < "$tmp_root/response.txt" | grep -q 'diff --git a/docs/hello.txt b/docs/hello.txt'
 [[ "$(json_value filtered_files < "$tmp_root/response.txt")" == "[]" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/diff" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "branch query parameter is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/branches/diff?branch=main&base=feature" -H "$auth_header")" == "200" ]]
 [[ "$(json_value branch < "$tmp_root/response.txt")" == "main" ]]
@@ -1924,6 +1938,9 @@ grep -q 'hello diff' "$tmp_root/diffed.txt"
 
 [[ "$(status_code "$base_url/api/repos/$fork_repo_id/file?path=docs/diffed.txt" -H "$fork_auth_header")" == "200" ]]
 grep -q 'hello diff' "$tmp_root/response.txt"
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/blame" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "blame path is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/blame?path=docs/blame.txt" -H "$auth_header")" == "200" ]]
 [[ "$(json_value commit_sha < "$tmp_root/response.txt")" == "$diff_commit_sha" ]]
@@ -2311,6 +2328,9 @@ notes_ref_sha="$(json_value new_ref_sha < "$tmp_root/response.txt")"
 [[ "$(json_has_field baseCommit < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_has_field newRefSha < "$tmp_root/response.txt")" == "false" ]]
 [[ "$(json_path_has_field result ok < "$tmp_root/response.txt")" == "false" ]]
+
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/notes" -H "$auth_header")" == "400" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "note sha is required" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/notes?sha=$commit_sha" -H "$auth_header")" == "200" ]]
 grep -q 'reviewed' "$tmp_root/response.txt"
