@@ -2978,6 +2978,34 @@ grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value message < "$tmp_root/response.txt")" == "lfs lock limit is above maximum 100" ]]
 
+lfs_conflict_jwt="$(
+	dc exec -T -e PHP_GIT_SERVER_REPO="$api_repo_id" app php -r '
+		require "vendor/autoload.php";
+		$config = PhpGitServer\Config::fromEnvironment();
+		echo WordPress\PhpGitServer\Jwt::sign([
+			"iss" => "php-git-server",
+			"sub" => "lfs-conflict-user",
+			"repo" => getenv("PHP_GIT_SERVER_REPO"),
+			"scopes" => ["git:read", "git:write"],
+			"iat" => time(),
+			"exp" => time() + 3600,
+		], (string) file_get_contents($config->jwtPrivateKeyFile)), PHP_EOL;
+	'
+)"
+lfs_lock_conflict_client="$tmp_root/lfs-lock-conflict-client"
+GIT_TERMINAL_PROMPT=0 git clone "${base_url/http:\/\//http:\/\/t:$lfs_conflict_jwt@}/$api_repo_id.git" "$lfs_lock_conflict_client" >/dev/null
+git -C "$lfs_lock_conflict_client" config user.name "LFS Conflict User"
+git -C "$lfs_lock_conflict_client" config user.email "lfs-conflict@example.test"
+mkdir -p "$lfs_lock_conflict_client/assets"
+printf 'blocked by lfs lock\n' > "$lfs_lock_conflict_client/assets/client.bin"
+git -C "$lfs_lock_conflict_client" add assets/client.bin
+git -C "$lfs_lock_conflict_client" commit -m 'attempt locked lfs path update' >/dev/null
+if GIT_TERMINAL_PROMPT=0 git -C "$lfs_lock_conflict_client" push origin HEAD:main >"$tmp_root/lfs-lock-conflict-push.log" 2>&1; then
+	echo "LFS lock did not reject another owner's Git push" >&2
+	exit 1
+fi
+grep -q 'lfs lock rejected update to assets/client.bin' "$tmp_root/lfs-lock-conflict-push.log"
+
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/$lfs_lock_id/unlock" \
 	-D "$git_headers" \
 	-u "auth:$key" \

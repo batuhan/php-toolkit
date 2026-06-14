@@ -1999,6 +1999,39 @@ class RepositoryStore {
 		throw new ApiError( 'lock not found', 404 );
 	}
 
+	public function lfs_lock_conflict_for_update( $id, $owner, $old_oid, $new_oid, $repository = null ) {
+		if ( Commit::is_null_hash( $new_oid ) ) {
+			return null;
+		}
+		$metadata = $this->read_metadata( $id );
+		$owner = $this->normalize_lfs_lock_owner( $owner );
+		$locks_by_path = array();
+		foreach ( $this->lfs_locks_from_metadata( $metadata ) as $lock ) {
+			if ( ( $lock['owner']['name'] ?? '' ) === $owner ) {
+				continue;
+			}
+			$path = (string) ( $lock['path'] ?? '' );
+			if ( '' !== $path ) {
+				$locks_by_path[ $path ] = $lock;
+			}
+		}
+		if ( empty( $locks_by_path ) ) {
+			return null;
+		}
+		try {
+			$changed_paths = $this->changed_paths_between_commits( $repository ?: $this->get_repo( $id ), $old_oid, $new_oid );
+		} catch ( GitException $e ) {
+			return null;
+		}
+		foreach ( $changed_paths as $path ) {
+			if ( isset( $locks_by_path[ $path ] ) ) {
+				return $locks_by_path[ $path ];
+			}
+		}
+
+		return null;
+	}
+
 	public function mark_import_archival_queued( $id, $details = array() ) {
 		$metadata = $this->read_metadata( $id );
 		$metadata['import_archival'] = array(
@@ -3093,6 +3126,50 @@ class RepositoryStore {
 
 	private function new_lfs_lock_id() {
 		return 'lfs_lock_' . bin2hex( random_bytes( 8 ) );
+	}
+
+	private function changed_paths_between_commits( GitRepository $repository, $old_oid, $new_oid ) {
+		$new_paths = $this->file_map_for_commit( $repository, $new_oid );
+		if ( Commit::is_null_hash( $old_oid ) ) {
+			return array_keys( $new_paths );
+		}
+		$old_paths = $this->file_map_for_commit( $repository, $old_oid );
+		$all_paths = array_unique( array_merge( array_keys( $old_paths ), array_keys( $new_paths ) ) );
+		$changed = array();
+		foreach ( $all_paths as $path ) {
+			if ( ( $old_paths[ $path ] ?? null ) !== ( $new_paths[ $path ] ?? null ) ) {
+				$changed[] = $path;
+			}
+		}
+
+		return $changed;
+	}
+
+	private function file_map_for_commit( GitRepository $repository, $commit_hash ) {
+		if ( Commit::is_null_hash( $commit_hash ) ) {
+			return array();
+		}
+		$commit = $repository->read_object( $commit_hash )->as_commit();
+		if ( ! $commit->tree ) {
+			return array();
+		}
+
+		return $this->file_map_for_tree( $repository, $commit->tree );
+	}
+
+	private function file_map_for_tree( GitRepository $repository, $tree_hash, $prefix = '' ) {
+		$tree = $repository->read_object( $tree_hash )->as_tree();
+		$files = array();
+		foreach ( $tree->entries as $name => $entry ) {
+			$path = '' === $prefix ? $name : $prefix . '/' . $name;
+			if ( $entry->is_tree() ) {
+				$files += $this->file_map_for_tree( $repository, $entry->hash, $path );
+				continue;
+			}
+			$files[ $path ] = $entry->get_mode_bucket() . ' ' . $entry->hash;
+		}
+
+		return $files;
 	}
 
 	private function filter_lfs_locks( $locks, $options ) {

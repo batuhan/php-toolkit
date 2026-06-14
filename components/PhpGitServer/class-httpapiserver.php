@@ -1273,6 +1273,12 @@ class HttpApiServer {
 	}
 
 	private function validate_ref_update_policy( $claims, $ref_name, $old_oid, $new_oid, $repository, $repo_id = null ) {
+		if ( null !== $repo_id ) {
+			$conflict = $this->store->lfs_lock_conflict_for_update( $repo_id, $this->lfs_lock_owner( $claims ), $old_oid, $new_oid, $repository );
+			if ( $conflict ) {
+				return 'lfs lock rejected update to ' . ( $conflict['path'] ?? 'locked path' );
+			}
+		}
 		$policies = $claims['refPolicies'] ?? $claims['ref_policies'] ?? array();
 		$policy   = $this->matching_ref_policy( $policies, $ref_name );
 		if ( null === $policy ) {

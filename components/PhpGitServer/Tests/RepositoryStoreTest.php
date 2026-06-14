@@ -214,6 +214,69 @@ class RepositoryStoreTest extends TestCase {
 		}
 	}
 
+	public function test_lfs_lock_conflicts_are_detected_for_ref_updates() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+		$initial = $store->create_commit_from_files(
+			'team/project',
+			array(
+				'targetBranch'  => 'main',
+				'commitMessage' => 'initial',
+				'author'        => array(
+					'name'  => 'Alice',
+					'email' => 'alice@example.test',
+				),
+				'files'         => array(
+					array(
+						'path'    => 'assets/model.bin',
+						'content' => 'first',
+					),
+				),
+			)
+		);
+		$store->create_lfs_lock( 'team/project', array( 'path' => 'assets/model.bin' ), 'alice' );
+		$changed_locked_path = $store->create_commit_from_files(
+			'team/project',
+			array(
+				'targetBranch'  => 'main',
+				'commitMessage' => 'locked update',
+				'author'        => array(
+					'name'  => 'Bob',
+					'email' => 'bob@example.test',
+				),
+				'files'         => array(
+					array(
+						'path'    => 'assets/model.bin',
+						'content' => 'second',
+					),
+				),
+			)
+		);
+		$changed_other_path = $store->create_commit_from_files(
+			'team/project',
+			array(
+				'targetBranch'  => 'main',
+				'commitMessage' => 'other update',
+				'author'        => array(
+					'name'  => 'Bob',
+					'email' => 'bob@example.test',
+				),
+				'files'         => array(
+					array(
+						'path'    => 'docs/readme.txt',
+						'content' => 'safe',
+					),
+				),
+			)
+		);
+
+		$conflict = $store->lfs_lock_conflict_for_update( 'team/project', 'bob', $initial['commitSha'], $changed_locked_path['commitSha'] );
+		$this->assertSame( 'assets/model.bin', $conflict['path'] );
+		$this->assertNull( $store->lfs_lock_conflict_for_update( 'team/project', 'alice', $initial['commitSha'], $changed_locked_path['commitSha'] ) );
+		$this->assertNull( $store->lfs_lock_conflict_for_update( 'team/project', 'bob', $changed_locked_path['commitSha'], $changed_other_path['commitSha'] ) );
+	}
+
 	public function test_credentials_require_username_and_password() {
 		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
 		$store = new RepositoryStore( $root );
