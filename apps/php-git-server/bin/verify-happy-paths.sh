@@ -1909,11 +1909,8 @@ qualified_ephemeral_commit_sha="$(json_value commitSha < "$tmp_root/response.txt
 [[ "$qualified_ephemeral_commit_sha" =~ ^[0-9a-f]{40}$ ]]
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/ephemeral-qualified.txt&ref=scratch-qualified&ephemeral=true" -H "$auth_header")" == "200" ]]
 grep -q 'hello qualified ephemeral' "$tmp_root/response.txt"
-qualified_persistent_status="$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/ephemeral-qualified.txt&ref=scratch-qualified" -H "$auth_header")"
-if [[ "$qualified_persistent_status" == "200" ]]; then
-	echo "qualified ephemeral REST write leaked into persistent namespace" >&2
-	exit 1
-fi
+[[ "$(status_code "$base_url/api/repos/$api_repo_id/file?path=docs/ephemeral-qualified.txt&ref=scratch-qualified" -H "$auth_header")" == "404" ]]
+[[ "$(json_value detail < "$tmp_root/response.txt")" == "ref not found" ]]
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
 	-X POST \

@@ -243,9 +243,36 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$file = $store->get_file( 'team/project', 'EPHEMERAL.md', array( 'ref' => 'scratch', 'ephemeral' => true ) );
 		$this->assertSame( "ephemeral\n", $file['content'] );
 
-		$this->expectException( WordPress\Git\GitException::class );
-		$this->expectExceptionMessage( 'Branch file not found' );
+		$this->expectException( WordPress\PhpGitServer\ApiError::class );
+		$this->expectExceptionMessage( 'ref not found' );
 		$store->get_file( 'team/project', 'EPHEMERAL.md', array( 'ref' => 'scratch' ) );
+	}
+
+	public function test_get_file_reports_missing_paths_as_api_errors() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+		$store->create_commit_from_files(
+			'team/project',
+			array(
+				'targetBranch'  => 'main',
+				'commitMessage' => 'initial',
+				'author'        => array(
+					'name'  => 'PHP Git Server',
+					'email' => 'code@example.test',
+				),
+				'files'         => array(
+					array(
+						'path'    => 'README.md',
+						'content' => "main\n",
+					),
+				),
+			)
+		);
+
+		$this->expectException( WordPress\PhpGitServer\ApiError::class );
+		$this->expectExceptionMessage( 'file not found' );
+		$store->get_file( 'team/project', 'NOPE.md', array( 'ref' => 'main' ) );
 	}
 
 	public function test_lfs_object_upload_rejects_oid_mismatch() {

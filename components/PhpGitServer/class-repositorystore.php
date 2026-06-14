@@ -4,6 +4,7 @@ namespace WordPress\PhpGitServer;
 
 use WordPress\Filesystem\LocalFilesystem;
 use WordPress\Git\GitException;
+use WordPress\Git\GitPathDoesNotExistException;
 use WordPress\Git\GitRepository;
 use WordPress\Git\Model\Commit;
 use WordPress\Git\Model\TreeEntry;
@@ -502,7 +503,12 @@ class RepositoryStore {
 	public function get_file( $id, $path, $options = array() ) {
 		$repo       = $this->get_repo( $id );
 		$commit_sha = $this->resolve_ref( $repo, $options['ref'] ?? $this->read_metadata( $id )['default_branch'], $options );
-		$oid        = $repo->find_hash_by_path( $path, $commit_sha );
+		try {
+			$oid = $repo->find_hash_by_path( $path, $commit_sha );
+		} catch ( GitPathDoesNotExistException $e ) {
+			unset( $e );
+			throw new ApiError( 'file not found', 404 );
+		}
 		$object     = $repo->read_object( $oid );
 		$content    = $object->consume_all();
 		$last_commits = $this->last_touch_commits_for_files(
@@ -2876,7 +2882,13 @@ class RepositoryStore {
 		} catch ( GitException $e ) {
 			unset( $e );
 		}
-		return $repo->get_branch_tip( 'refs/tags/' . $ref );
+		try {
+			return $repo->get_branch_tip( 'refs/tags/' . $ref );
+		} catch ( GitException $e ) {
+			unset( $e );
+		}
+
+		throw new ApiError( 'ref not found', 404 );
 	}
 
 	private function format_signature( $signature ) {
