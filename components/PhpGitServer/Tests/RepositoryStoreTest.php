@@ -87,6 +87,73 @@ class PhpGitServerRepositoryStoreTest extends TestCase {
 		$this->assertArrayNotHasKey( 'error', $response['objects'][0] );
 	}
 
+	public function test_lfs_locks_can_be_created_listed_verified_and_unlocked() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+
+		$created = $store->create_lfs_lock( 'team/project', array( 'path' => 'assets/model.bin' ), 'alice' );
+		$lock = $created['lock'];
+
+		$this->assertMatchesRegularExpression( '/^lfs_lock_[0-9a-f]{16}$/', $lock['id'] );
+		$this->assertSame( 'assets/model.bin', $lock['path'] );
+		$this->assertSame( array( 'name' => 'alice' ), $lock['owner'] );
+
+		$list = $store->list_lfs_locks( 'team/project', array( 'path' => 'assets/model.bin' ) );
+		$this->assertCount( 1, $list['locks'] );
+		$this->assertSame( $lock['id'], $list['locks'][0]['id'] );
+
+		$verify = $store->verify_lfs_locks( 'team/project', 'alice' );
+		$this->assertCount( 1, $verify['ours'] );
+		$this->assertCount( 0, $verify['theirs'] );
+
+		$verify = $store->verify_lfs_locks( 'team/project', 'bob' );
+		$this->assertCount( 0, $verify['ours'] );
+		$this->assertCount( 1, $verify['theirs'] );
+
+		$unlocked = $store->unlock_lfs_lock( 'team/project', $lock['id'], 'alice' );
+		$this->assertSame( $lock['id'], $unlocked['lock']['id'] );
+		$this->assertCount( 0, $store->list_lfs_locks( 'team/project' )['locks'] );
+	}
+
+	public function test_lfs_locks_reject_conflicts_and_other_user_unlocks() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+		$lock = $store->create_lfs_lock( 'team/project', array( 'path' => 'assets/model.bin' ), 'alice' )['lock'];
+
+		try {
+			$store->create_lfs_lock( 'team/project', array( 'path' => 'assets/model.bin' ), 'bob' );
+			$this->fail( 'Expected duplicate lock creation to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 409, $error->status_code );
+			$this->assertSame( 'already created lock', $error->getMessage() );
+			$this->assertSame( $lock['id'], $error->payload['lock']['id'] );
+		}
+
+		try {
+			$store->unlock_lfs_lock( 'team/project', $lock['id'], 'bob' );
+			$this->fail( 'Expected another user unlock to fail.' );
+		} catch ( WordPress\PhpGitServer\ApiError $error ) {
+			$this->assertSame( 403, $error->status_code );
+			$this->assertSame( 'cannot unlock another user lock', $error->getMessage() );
+		}
+
+		$unlocked = $store->unlock_lfs_lock( 'team/project', $lock['id'], 'bob', array( 'force' => true ) );
+		$this->assertSame( $lock['id'], $unlocked['lock']['id'] );
+	}
+
+	public function test_lfs_locks_reject_invalid_paths() {
+		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
+		$store = new RepositoryStore( $root );
+		$store->create_repo( 'team/project', array( 'default_branch' => 'main' ) );
+
+		$this->expectException( WordPress\PhpGitServer\ApiError::class );
+		$this->expectExceptionMessage( 'invalid lfs lock path' );
+
+		$store->create_lfs_lock( 'team/project', array( 'path' => '../outside.bin' ), 'alice' );
+	}
+
 	public function test_credentials_require_username_and_password() {
 		$root  = sys_get_temp_dir() . '/php-git-server-test-' . uniqid();
 		$store = new RepositoryStore( $root );

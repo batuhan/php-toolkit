@@ -2848,36 +2848,64 @@ grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks" \
 	-D "$git_headers" \
 	-u "auth:$key" \
-	-H 'Accept: application/vnd.git-lfs+json')" == "501" ]]
+	-H 'Accept: application/vnd.git-lfs+json')" == "200" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
-[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
+[[ "$(json_value locks < "$tmp_root/response.txt")" == "[]" ]]
 
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks" \
 	-D "$git_headers" \
 	-u "auth:$key" \
 	-X POST \
 	-H 'Content-Type: application/vnd.git-lfs+json' \
-	-d '{"path":"assets/client.bin"}')" == "501" ]]
+	-d '{"path":"assets/client.bin"}')" == "201" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
-[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
+lfs_lock_id="$(json_value lock.id < "$tmp_root/response.txt")"
+[[ "$lfs_lock_id" =~ ^lfs_lock_[0-9a-f]{16}$ ]]
+[[ "$(json_value lock.path < "$tmp_root/response.txt")" == "assets/client.bin" ]]
+[[ "$(json_value lock.owner.name < "$tmp_root/response.txt")" == "provisioned-token" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{"path":"assets/client.bin"}')" == "409" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "already created lock" ]]
+[[ "$(json_value lock.id < "$tmp_root/response.txt")" == "$lfs_lock_id" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks?path=assets/client.bin" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-H 'Accept: application/vnd.git-lfs+json')" == "200" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value locks.0.id < "$tmp_root/response.txt")" == "$lfs_lock_id" ]]
 
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/verify" \
 	-D "$git_headers" \
 	-u "auth:$key" \
 	-X POST \
 	-H 'Content-Type: application/vnd.git-lfs+json' \
-	-d '{}')" == "501" ]]
+	-d '{}')" == "200" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
-[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
+[[ "$(json_value ours.0.id < "$tmp_root/response.txt")" == "$lfs_lock_id" ]]
+[[ "$(json_value theirs < "$tmp_root/response.txt")" == "[]" ]]
 
-[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/lock-1/unlock" \
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/$lfs_lock_id/unlock" \
 	-D "$git_headers" \
 	-u "auth:$key" \
 	-X POST \
 	-H 'Content-Type: application/vnd.git-lfs+json' \
-	-d '{}')" == "501" ]]
+	-d '{}')" == "200" ]]
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
-[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
+[[ "$(json_value lock.id < "$tmp_root/response.txt")" == "$lfs_lock_id" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-H 'Accept: application/vnd.git-lfs+json')" == "200" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value locks < "$tmp_root/response.txt")" == "[]" ]]
 
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
 	-D "$git_headers" \

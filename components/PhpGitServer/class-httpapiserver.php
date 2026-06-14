@@ -45,7 +45,7 @@ class HttpApiServer {
 			$this->handle_api_request( $request, $response );
 		} catch ( ApiError $e ) {
 			if ( $this->is_lfs_request_path( $path ) ) {
-				$this->lfs_error( $response, $e->status_code, $e->getMessage() );
+				$this->lfs_error( $response, $e->status_code, $e->getMessage(), $e->payload );
 				return;
 			}
 			$this->problem( $response, $e->status_code, $e->getMessage(), $path, $e->payload );
@@ -720,7 +720,32 @@ class HttpApiServer {
 			return;
 		}
 		if ( preg_match( '#/locks(?:/[^/]+/unlock|/verify)?$#', $path ) ) {
-			$this->authenticate( $request, $repo_id, 'GET' === $method ? 'git:read' : 'git:write' );
+			$claims = $this->authenticate( $request, $repo_id, 'GET' === $method ? 'git:read' : 'git:write' );
+			$owner  = $this->lfs_lock_owner( $claims );
+			if ( preg_match( '#/locks/([^/]+)/unlock$#', $path, $matches ) ) {
+				if ( 'POST' !== $method ) {
+					throw new ApiError( 'lfs method not implemented', 501 );
+				}
+				$this->lfs_json( $response, 200, $this->store->unlock_lfs_lock( $repo_id, rawurldecode( $matches[1] ), $owner, $this->json_body( $request ) ) );
+				return;
+			}
+			if ( preg_match( '#/locks/verify$#', $path ) ) {
+				if ( 'POST' !== $method ) {
+					throw new ApiError( 'lfs method not implemented', 501 );
+				}
+				$this->lfs_json( $response, 200, $this->store->verify_lfs_locks( $repo_id, $owner, $this->json_body( $request ) ) );
+				return;
+			}
+			if ( preg_match( '#/locks$#', $path ) ) {
+				if ( 'GET' === $method ) {
+					$this->lfs_json( $response, 200, $this->store->list_lfs_locks( $repo_id, $this->parse_query_string( $request->get_parsed_url()->search ?? '' ) ) );
+					return;
+				}
+				if ( 'POST' === $method ) {
+					$this->lfs_json( $response, 201, $this->store->create_lfs_lock( $repo_id, $this->json_body( $request ), $owner ) );
+					return;
+				}
+			}
 			throw new ApiError( 'lfs method not implemented', 501 );
 		}
 		if ( preg_match( '#/objects/([0-9a-f]{64})$#', $path, $matches ) ) {
@@ -1397,12 +1422,20 @@ class HttpApiServer {
 		$response->close_writing();
 	}
 
-	private function lfs_error( ResponseWriteStream $response, $status, $message ) {
+	private function lfs_error( ResponseWriteStream $response, $status, $message, $extra = array() ) {
 		$headers = array();
 		if ( 401 === (int) $status ) {
 			$headers['LFS-Authenticate'] = 'Basic realm="Git LFS"';
 		}
-		$this->lfs_json( $response, $status, array( 'message' => $message ), $headers );
+		$payload = array_merge( is_array( $extra ) ? $extra : array(), array( 'message' => $message ) );
+		$this->lfs_json( $response, $status, $payload, $headers );
+	}
+
+	private function lfs_lock_owner( $claims ) {
+		$subject = $claims['sub'] ?? $claims['iss'] ?? 'authenticated-user';
+		$subject = trim( (string) $subject );
+
+		return '' === $subject ? 'authenticated-user' : $subject;
 	}
 
 	private function problem( ResponseWriteStream $response, $status, $detail, $instance = null, $extra = array() ) {

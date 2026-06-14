@@ -1913,6 +1913,76 @@ class RepositoryStore {
 		return file_get_contents( $path );
 	}
 
+	public function create_lfs_lock( $id, $body, $owner ) {
+		$path = $this->normalize_lfs_lock_path( $body['path'] ?? null );
+		$metadata = $this->read_metadata( $id );
+		$locks = $this->lfs_locks_from_metadata( $metadata );
+		foreach ( $locks as $lock ) {
+			if ( ( $lock['path'] ?? null ) === $path ) {
+				throw new ApiError( 'already created lock', 409, array( 'lock' => $lock ) );
+			}
+		}
+
+		$lock = array(
+			'id'        => $this->new_lfs_lock_id(),
+			'path'      => $path,
+			'locked_at' => gmdate( 'Y-m-d\TH:i:s\Z' ),
+			'owner'     => array( 'name' => $this->normalize_lfs_lock_owner( $owner ) ),
+		);
+		$metadata['lfs_locks'] = array_merge( $locks, array( $lock ) );
+		$metadata['updated_at'] = gmdate( 'c' );
+		$this->write_metadata( $id, $metadata );
+
+		return array( 'lock' => $lock );
+	}
+
+	public function list_lfs_locks( $id, $options = array() ) {
+		$metadata = $this->read_metadata( $id );
+		$locks = $this->filter_lfs_locks( $this->lfs_locks_from_metadata( $metadata ), $options );
+
+		return $this->paginate_lfs_locks( array( 'locks' => $locks ), $options );
+	}
+
+	public function verify_lfs_locks( $id, $owner, $options = array() ) {
+		$metadata = $this->read_metadata( $id );
+		$owner = $this->normalize_lfs_lock_owner( $owner );
+		$locks = $this->filter_lfs_locks( $this->lfs_locks_from_metadata( $metadata ), $options );
+		$ours = array();
+		$theirs = array();
+		foreach ( $locks as $lock ) {
+			if ( ( $lock['owner']['name'] ?? '' ) === $owner ) {
+				$ours[] = $lock;
+			} else {
+				$theirs[] = $lock;
+			}
+		}
+
+		return $this->paginate_lfs_locks( array( 'ours' => $ours, 'theirs' => $theirs ), $options );
+	}
+
+	public function unlock_lfs_lock( $id, $lock_id, $owner, $options = array() ) {
+		$metadata = $this->read_metadata( $id );
+		$locks = $this->lfs_locks_from_metadata( $metadata );
+		$owner = $this->normalize_lfs_lock_owner( $owner );
+		$force = $this->bool_option( is_array( $options ) ? $options : array(), 'force' );
+		foreach ( $locks as $index => $lock ) {
+			if ( (string) ( $lock['id'] ?? '' ) !== (string) $lock_id ) {
+				continue;
+			}
+			if ( ! $force && ( $lock['owner']['name'] ?? '' ) !== $owner ) {
+				throw new ApiError( 'cannot unlock another user lock', 403 );
+			}
+			array_splice( $locks, $index, 1 );
+			$metadata['lfs_locks'] = array_values( $locks );
+			$metadata['updated_at'] = gmdate( 'c' );
+			$this->write_metadata( $id, $metadata );
+
+			return array( 'lock' => $lock );
+		}
+
+		throw new ApiError( 'lock not found', 404 );
+	}
+
 	public function mark_import_archival_queued( $id, $details = array() ) {
 		$metadata = $this->read_metadata( $id );
 		$metadata['import_archival'] = array(
@@ -2984,6 +3054,68 @@ class RepositoryStore {
 			'has_more'     => $next < count( $items ),
 			'hasMore'      => $next < count( $items ),
 		);
+	}
+
+	private function lfs_locks_from_metadata( $metadata ) {
+		$locks = $metadata['lfs_locks'] ?? array();
+		return is_array( $locks ) ? array_values( array_filter( $locks, 'is_array' ) ) : array();
+	}
+
+	private function normalize_lfs_lock_path( $path ) {
+		$path = trim( (string) $path );
+		if ( '' === $path || false !== strpos( $path, "\0" ) || 0 === strpos( $path, '/' ) || preg_match( '#(?:^|/)\.\.(?:/|$)#', $path ) ) {
+			throw new ApiError( 'invalid lfs lock path', 422 );
+		}
+
+		return $path;
+	}
+
+	private function normalize_lfs_lock_owner( $owner ) {
+		$owner = trim( (string) $owner );
+		return '' === $owner ? 'authenticated-user' : $owner;
+	}
+
+	private function new_lfs_lock_id() {
+		return 'lfs_lock_' . bin2hex( random_bytes( 8 ) );
+	}
+
+	private function filter_lfs_locks( $locks, $options ) {
+		$path = isset( $options['path'] ) ? (string) $options['path'] : null;
+		$lock_id = isset( $options['id'] ) ? (string) $options['id'] : null;
+		$filtered = array();
+		foreach ( $locks as $lock ) {
+			if ( null !== $path && $path !== (string) ( $lock['path'] ?? '' ) ) {
+				continue;
+			}
+			if ( null !== $lock_id && $lock_id !== (string) ( $lock['id'] ?? '' ) ) {
+				continue;
+			}
+			$filtered[] = $lock;
+		}
+
+		return $filtered;
+	}
+
+	private function paginate_lfs_locks( $payload, $options ) {
+		$limit  = min( 100, max( 1, (int) ( $options['limit'] ?? 100 ) ) );
+		$cursor = isset( $options['cursor'] ) && preg_match( '/^\d+$/', (string) $options['cursor'] ) ? (int) $options['cursor'] : 0;
+		$next = null;
+		foreach ( array( 'locks', 'ours', 'theirs' ) as $key ) {
+			if ( ! isset( $payload[ $key ] ) ) {
+				continue;
+			}
+			$total = count( $payload[ $key ] );
+			$payload[ $key ] = array_slice( $payload[ $key ], $cursor, $limit );
+			$key_next = $cursor + count( $payload[ $key ] );
+			if ( $key_next < $total ) {
+				$next = null === $next ? $key_next : min( $next, $key_next );
+			}
+		}
+		if ( null !== $next ) {
+			$payload['next_cursor'] = (string) $next;
+		}
+
+		return $payload;
 	}
 
 	private function strict_paginate( $key, $items, $options, $limits = array() ) {
