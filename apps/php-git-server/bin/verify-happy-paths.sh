@@ -1106,6 +1106,18 @@ if GIT_TERMINAL_PROMPT=0 git ls-remote origin refs/heads/scratch-git | grep -q '
 	echo "ephemeral branch leaked into default namespace" >&2
 	exit 1
 fi
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$repo_id\",\"scopes\":[\"git:read\",\"git:write\"],\"ttl\":3600,\"refPolicies\":[{\"pattern\":\"refs/namespaces/ephemeral/*\",\"ops\":[\"no-push\"]}]}")" == "200" ]]
+ephemeral_block_remote_url="$(json_value ephemeral_remote_url < "$tmp_root/response.txt")"
+git remote add ephemeral-block "$ephemeral_block_remote_url"
+if GIT_TERMINAL_PROMPT=0 git push ephemeral-block HEAD:refs/heads/policy-blocked >"$tmp_root/ephemeral-policy-push.log" 2>&1; then
+	echo "ephemeral namespace ref policy unexpectedly allowed push" >&2
+	exit 1
+fi
+grep -q 'ref policy rejected push' "$tmp_root/ephemeral-policy-push.log"
 
 cd "$tmp_root"
 

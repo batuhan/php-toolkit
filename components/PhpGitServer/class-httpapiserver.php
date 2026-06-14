@@ -679,7 +679,7 @@ class HttpApiServer {
 				'ref_update_validator' => function ( $ref_name, $old_oid, $new_oid, $repository ) use ( $claims, $namespace, $repo_id ) {
 					$policy_ref = $ref_name;
 					if ( 'ephemeral' === $namespace && 0 === strpos( $ref_name, 'refs/heads/' ) ) {
-						$policy_ref = 'refs/ephemeral/heads/' . substr( $ref_name, strlen( 'refs/heads/' ) );
+						$policy_ref = 'refs/namespaces/ephemeral/' . $ref_name;
 					}
 					return $this->validate_ref_update_policy( $claims, $policy_ref, $old_oid, $new_oid, $repository, $repo_id );
 				},
@@ -1320,7 +1320,7 @@ class HttpApiServer {
 			return $branch;
 		}
 
-		return ( $ephemeral ? 'refs/ephemeral/heads/' : 'refs/heads/' ) . $branch;
+		return ( $ephemeral ? 'refs/namespaces/ephemeral/refs/heads/' : 'refs/heads/' ) . $branch;
 	}
 
 	private function matching_ref_policy( $policies, $ref_name ) {
