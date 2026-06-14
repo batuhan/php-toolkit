@@ -1046,11 +1046,18 @@ cd "$tmp_root"
 [[ "$(status_code "$base_url/api/repos/$api_repo_id")" == "401" ]]
 grep -q 'missing token' "$tmp_root/response.txt"
 
+webhook_capture_port=$((19000 + $$ % 1000))
+webhook_capture_dir="$(dc exec -T app mktemp -d /tmp/pgs-webhook-capture.XXXXXX | tr -d '\r')"
+webhook_capture_file="$webhook_capture_dir/request.json"
+dc exec -T -e CAPTURE_DIR="$webhook_capture_dir" app sh -lc 'printf %s "PD9waHAKJGhlYWRlcnMgPSBmdW5jdGlvbl9leGlzdHMoImdldGFsbGhlYWRlcnMiKSA/IGdldGFsbGhlYWRlcnMoKSA6IGFycmF5KCk7CiRib2R5ID0gZmlsZV9nZXRfY29udGVudHMoInBocDovL2lucHV0Iik7CmZpbGVfcHV0X2NvbnRlbnRzKGdldGVudigiUEdTX1dFQkhPT0tfQ0FQVFVSRV9GSUxFIiksIGpzb25fZW5jb2RlKGFycmF5KAogICAgIm1ldGhvZCIgPT4gJF9TRVJWRVJbIlJFUVVFU1RfTUVUSE9EIl0gPz8gIiIsCiAgICAidXJpIiA9PiAkX1NFUlZFUlsiUkVRVUVTVF9VUkkiXSA/PyAiIiwKICAgICJoZWFkZXJzIiA9PiAkaGVhZGVycywKICAgICJib2R5IiA9PiAkYm9keSwKKSwgSlNPTl9VTkVTQ0FQRURfU0xBU0hFUyB8IEpTT05fUFJFVFRZX1BSSU5UKSk7Cmh0dHBfcmVzcG9uc2VfY29kZSgyMDQpOwo=" | base64 -d > "$CAPTURE_DIR/index.php"'
+dc exec -T -e CAPTURE_DIR="$webhook_capture_dir" -e CAPTURE_PORT="$webhook_capture_port" -e PGS_WEBHOOK_CAPTURE_FILE="$webhook_capture_file" app sh -lc 'nohup php -S 127.0.0.1:"$CAPTURE_PORT" -t "$CAPTURE_DIR" >/tmp/pgs-webhook-capture.log 2>&1 & echo $! > "$CAPTURE_DIR/pid"'
+sleep 1
+
 [[ "$(status_code "$base_url/api/repos" \
 	-X POST \
 	-H "Authorization: Bearer $key" \
 	-H 'Content-Type: application/json' \
-	-d "{\"id\":\"$api_repo_id\",\"defaultBranch\":\"main\",\"webhooks\":[{\"id\":\"health\",\"url\":\"http://127.0.0.1/health\",\"secret\":\"happy-path-webhook-secret\",\"events\":[\"push\"]}]}")" == "200" ]]
+	-d "{\"id\":\"$api_repo_id\",\"defaultBranch\":\"main\",\"webhooks\":[{\"id\":\"capture\",\"url\":\"http://127.0.0.1:$webhook_capture_port\",\"secret\":\"happy-path-webhook-secret\",\"events\":[\"push\"]}]}")" == "200" ]]
 [[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$api_repo_id" ]]
 [[ "$(json_value http_url < "$tmp_root/response.txt")" == "$base_url/$api_repo_id" ]]
 [[ "$(json_value message < "$tmp_root/response.txt")" == "repository created" ]]
@@ -1195,6 +1202,45 @@ grep -q 'hello encoded repo' "$tmp_root/response.txt"
 	-d '{"commitMessage":"api commit","files":[{"path":"docs/hello.txt","content":"hello api"}],"author":{"name":"Codex","email":"codex@example.test"}}')" == "201" ]]
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
+for _ in $(seq 1 10); do
+	if dc exec -T -e CAPTURE_FILE="$webhook_capture_file" app sh -lc 'test -s "$CAPTURE_FILE"'; then
+		break
+	fi
+	sleep 1
+done
+dc exec -T -e CAPTURE_FILE="$webhook_capture_file" app sh -lc 'cat "$CAPTURE_FILE"' > "$tmp_root/webhook-capture.json"
+dc exec -T -e CAPTURE_FILE="$webhook_capture_file" -e WEBHOOK_SECRET='happy-path-webhook-secret' -e EXPECTED_REPO="$api_repo_id" -e EXPECTED_AFTER="$commit_sha" app php -r '
+	$capture = json_decode(file_get_contents(getenv("CAPTURE_FILE")), true, 512, JSON_THROW_ON_ERROR);
+	$headers = array_change_key_case($capture["headers"] ?? array(), CASE_LOWER);
+	$body = (string) ($capture["body"] ?? "");
+	$payload = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+	$signature = (string) ($headers["x-pierre-signature"] ?? "");
+	if (($capture["method"] ?? "") !== "POST") {
+		fwrite(STDERR, "webhook method was not POST\n");
+		exit(1);
+	}
+	if (($headers["x-pierre-event"] ?? "") !== "push") {
+		fwrite(STDERR, "webhook event header was not push\n");
+		exit(1);
+	}
+	if (($headers["user-agent"] ?? "") !== "Pierre-Webhook/1.0") {
+		fwrite(STDERR, "webhook user agent mismatch\n");
+		exit(1);
+	}
+	if (!preg_match("/^t=(\d+),sha256=([0-9a-f]{64})$/", $signature, $matches)) {
+		fwrite(STDERR, "webhook signature header format mismatch\n");
+		exit(1);
+	}
+	$expected = hash_hmac("sha256", $matches[1] . "." . $body, (string) getenv("WEBHOOK_SECRET"));
+	if (!hash_equals($expected, $matches[2])) {
+		fwrite(STDERR, "webhook signature mismatch\n");
+		exit(1);
+	}
+	if (($payload["repository"]["id"] ?? "") !== getenv("EXPECTED_REPO") || ($payload["after"] ?? "") !== getenv("EXPECTED_AFTER")) {
+		fwrite(STDERR, "webhook payload did not describe the pushed commit\n");
+		exit(1);
+	}
+'
 
 [[ "$(status_code "$base_url/api/tokens/exchange" \
 	-X POST \
@@ -1494,14 +1540,15 @@ fi
 
 [[ "$(status_code "$base_url/api/repos/$api_repo_id" -H "$auth_header")" == "200" ]]
 [[ "$(json_has_field webhooks < "$tmp_root/response.txt")" == "false" ]]
-[[ "$(repo_metadata_value "$api_repo_id" webhooks.0.id)" == "health" ]]
+[[ "$(repo_metadata_value "$api_repo_id" webhooks.0.id)" == "capture" ]]
 if grep -q 'happy-path-webhook-secret' "$tmp_root/response.txt"; then
 	echo "repo metadata exposed webhook secret" >&2
 	exit 1
 fi
 [[ "$(repo_metadata_value "$api_repo_id" webhook_deliveries.0.event)" == "push" ]]
-[[ "$(repo_metadata_value "$api_repo_id" webhook_deliveries.0.statusCode)" == "200" ]]
+[[ "$(repo_metadata_value "$api_repo_id" webhook_deliveries.0.statusCode)" == "204" ]]
 [[ "$(repo_metadata_value "$api_repo_id" webhook_deliveries.0.ok)" == "true" ]]
+dc exec -T -e CAPTURE_DIR="$webhook_capture_dir" app sh -lc 'if [ -f "$CAPTURE_DIR/pid" ]; then kill "$(cat "$CAPTURE_DIR/pid")" 2>/dev/null || true; fi; rm -rf "$CAPTURE_DIR"'
 
 cd "$push_repo"
 git remote add import "${base_url/http:\/\//http:\/\/auth:$key@}/$api_repo_id+import.git"
