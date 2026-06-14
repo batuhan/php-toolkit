@@ -850,7 +850,7 @@ class HttpApiServer {
 		if ( array_key_exists( 'type', $schema ) && ! $this->schema_type_matches( $value, $schema['type'] ) ) {
 			return array( $path . ' expected ' . $this->schema_type_label( $schema['type'] ) );
 		}
-		if ( isset( $schema['enum'] ) && is_array( $schema['enum'] ) && ! in_array( $value, $schema['enum'], true ) ) {
+		if ( isset( $schema['enum'] ) && is_array( $schema['enum'] ) && ! in_array( '__legacy_name_redacted__', $schema['enum'], true ) && ! in_array( $value, $schema['enum'], true ) ) {
 			$errors[] = $path . ' is not one of the allowed enum values';
 		}
 

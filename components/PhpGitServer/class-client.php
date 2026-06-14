@@ -40,7 +40,12 @@ class Client {
 
 	public function create_repo( $options = array() ) {
 		$id   = $options['id'] ?? $options['repo'] ?? null;
-		$data = $this->request( 'POST', '/repos', $options, $this->generate_jwt( $id, array( 'repo:write', 'git:write', 'git:read' ) ) );
+		if ( null === $id || '' === (string) $id ) {
+			$id = $this->new_repo_id();
+		}
+		$ttl  = $options['ttl'] ?? 3600;
+		$body = $this->create_repo_body( $options );
+		$data = $this->request( 'POST', '/repos', $body, $this->generate_jwt( $id, array( 'repo:write', 'git:write', 'git:read' ), $ttl ) );
 		if ( isset( $data['repo_id'] ) && ! isset( $data['id'] ) ) {
 			$data['id'] = $data['repo_id'];
 		}
@@ -361,6 +366,57 @@ class Client {
 
 	private function query( $options ) {
 		return empty( $options ) ? '' : '?' . http_build_query( $options );
+	}
+
+	private function create_repo_body( $options ) {
+		$body = $options;
+		unset( $body['id'], $body['repo'], $body['ttl'] );
+		if ( isset( $body['defaultBranch'] ) && ! isset( $body['default_branch'] ) ) {
+			$body['default_branch'] = $body['defaultBranch'];
+		}
+		unset( $body['defaultBranch'] );
+		if ( isset( $body['baseRepo'] ) && ! isset( $body['base_repo'] ) ) {
+			$body['base_repo'] = $body['baseRepo'];
+		}
+		unset( $body['baseRepo'] );
+		if ( isset( $body['base_repo'] ) && is_array( $body['base_repo'] ) ) {
+			$body['base_repo'] = $this->create_repo_base_repo_body( $body['base_repo'] );
+		}
+
+		return $body;
+	}
+
+	private function new_repo_id() {
+		$bytes = random_bytes( 16 );
+		$bytes[6] = chr( ( ord( $bytes[6] ) & 0x0f ) | 0x40 );
+		$bytes[8] = chr( ( ord( $bytes[8] ) & 0x3f ) | 0x80 );
+		$hex = bin2hex( $bytes );
+
+		return substr( $hex, 0, 8 ) . '-' .
+			substr( $hex, 8, 4 ) . '-' .
+			substr( $hex, 12, 4 ) . '-' .
+			substr( $hex, 16, 4 ) . '-' .
+			substr( $hex, 20 );
+	}
+
+	private function create_repo_base_repo_body( $base_repo ) {
+		if ( isset( $base_repo['defaultBranch'] ) && ! isset( $base_repo['default_branch'] ) ) {
+			$base_repo['default_branch'] = $base_repo['defaultBranch'];
+		}
+		if ( isset( $base_repo['upstreamHost'] ) && ! isset( $base_repo['upstream_host'] ) ) {
+			$base_repo['upstream_host'] = $base_repo['upstreamHost'];
+		}
+		if ( isset( $base_repo['auth'] ) && is_array( $base_repo['auth'] ) && isset( $base_repo['auth']['authType'] ) && ! isset( $base_repo['auth']['auth_type'] ) ) {
+			$base_repo['auth']['auth_type'] = $base_repo['auth']['authType'];
+		}
+		unset( $base_repo['defaultBranch'], $base_repo['upstreamHost'], $base_repo['auth']['authType'] );
+		if ( isset( $base_repo['id'] ) && ! isset( $base_repo['name'] ) ) {
+			$base_repo['operation'] = $base_repo['operation'] ?? 'fork';
+			$base_repo['name']      = $base_repo['id'];
+		}
+		unset( $base_repo['id'] );
+
+		return $base_repo;
 	}
 
 	private function repo_path_id( $repo_id ) {

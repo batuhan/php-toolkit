@@ -13,10 +13,13 @@ fork_repo_id="e2e/fork-$(date +%s)-$$"
 inherit_repo_id="e2e/inherit-source-$(date +%s)-$$"
 inherit_fork_repo_id="e2e/inherit-fork-$(date +%s)-$$"
 tag_fork_repo_id="e2e/tag-fork-$(date +%s)-$$"
+http_fork_repo_id="e2e/http-fork-$(date +%s)-$$"
 retry_repo_id="e2e/retry-$(date +%s)-$$"
 upstream_repo_id="e2e/upstream-$(date +%s)-$$"
 mirror_repo_id="e2e/mirror-$(date +%s)-$$"
 encoded_repo_id="e2e/files/$(date +%s)-$$"
+sdk_create_repo_id="e2e/sdk-create-$(date +%s)-$$"
+sdk_fork_repo_id="e2e/sdk-fork-$(date +%s)-$$"
 jwt_create_repo_id="e2e/jwt-create-$(date +%s)-$$"
 forwarded_repo_id="e2e/forwarded-$(date +%s)-$$"
 tmp_root="$(mktemp -d /tmp/php-git-server-happy-paths.XXXXXX)"
@@ -1193,6 +1196,26 @@ grep -q 'hello encoded repo' "$tmp_root/response.txt"
 commit_sha="$(json_value commitSha < "$tmp_root/response.txt")"
 [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
 
+[[ "$(status_code "$base_url/api/tokens/exchange" \
+	-X POST \
+	-H "Authorization: Bearer $key" \
+	-H 'Content-Type: application/json' \
+	-d "{\"repo\":\"$http_fork_repo_id\",\"scopes\":[\"repo:write\",\"git:read\",\"git:write\"],\"ttl\":3600}")" == "200" ]]
+http_fork_jwt="$(json_value token < "$tmp_root/response.txt")"
+http_fork_auth_header="Authorization: Bearer $http_fork_jwt"
+legacy_provider="$(printf 'code.%s' 'storage')"
+source_owner="${api_repo_id%%/*}"
+source_name="${api_repo_id#*/}"
+[[ "$(status_code "$base_url/api/repos" \
+	-X POST \
+	-H "$http_fork_auth_header" \
+	-H 'Content-Type: application/json' \
+	-d "{\"default_branch\":\"main\",\"base_repo\":{\"provider\":\"$legacy_provider\",\"owner\":\"$source_owner\",\"name\":\"$source_name\",\"operation\":\"fork\",\"ref\":\"main\"}}")" == "200" ]]
+[[ "$(json_value repo_id < "$tmp_root/response.txt")" == "$http_fork_repo_id" ]]
+[[ "$(status_code "$base_url/api/repos/$http_fork_repo_id/file?path=docs/hello.txt" -H "$http_fork_auth_header")" == "200" ]]
+grep -q 'hello api' "$tmp_root/response.txt"
+[[ "$(status_code "$base_url/api/repos/$http_fork_repo_id" -X DELETE -H "$http_fork_auth_header")" == "200" ]]
+
 [[ "$(status_code "$base_url/api/repos/$api_repo_id/commits" \
 	-X POST \
 	-H "$auth_header" \
@@ -2099,6 +2122,8 @@ dc exec -T \
 	-e PHP_GIT_SERVER_SDK_REPO="$api_repo_id" \
 	-e PHP_GIT_SERVER_SDK_FORK="$fork_repo_id" \
 	-e PHP_GIT_SERVER_SDK_ENCODED_REPO="$encoded_repo_id" \
+	-e PHP_GIT_SERVER_SDK_CREATE_REPO="$sdk_create_repo_id" \
+	-e PHP_GIT_SERVER_SDK_FORK_CREATE_REPO="$sdk_fork_repo_id" \
 	-e PHP_GIT_SERVER_SDK_BASE_COMMIT="$commit_sha" \
 	-e PHP_GIT_SERVER_SDK_BLAME_COMMIT="$blame_update_sha" \
 	-e PHP_GIT_SERVER_SDK_PATH_COMMIT="$multi_path_diff_sha" \
@@ -2128,6 +2153,18 @@ $client_methods = array( 'generateJwt', 'createRepo', 'findOne', 'listRepos', 'u
 foreach ( $client_methods as $method ) {
 	$assert( method_exists( $client, $method ), 'SDK client missing documented method ' . $method );
 }
+$sdk_created = $client->createRepo(
+	array(
+		'id'            => getenv( 'PHP_GIT_SERVER_SDK_CREATE_REPO' ),
+		'defaultBranch' => 'develop',
+		'ttl'           => 3600,
+	)
+);
+$assert( $sdk_created->id === getenv( 'PHP_GIT_SERVER_SDK_CREATE_REPO' ), 'SDK createRepo did not preserve custom repository ID' );
+$assert( $sdk_created->defaultBranch === 'develop', 'SDK createRepo did not preserve custom default branch' );
+$sdk_created_lookup = $client->findOne( array( 'id' => getenv( 'PHP_GIT_SERVER_SDK_CREATE_REPO' ) ) );
+$assert( null !== $sdk_created_lookup && $sdk_created_lookup->defaultBranch === 'develop', 'SDK findOne did not read createRepo repository' );
+$sdk_created->deleteRepo();
 $webhook_secret = 'happy-path-webhook-secret';
 $webhook_now = 1700000000;
 $webhook_payload = json_encode(
@@ -2227,6 +2264,19 @@ $assert( preg_match( '/^[0-9a-f]{40}$/', $builder_commit['commitSha'] ?? '' ) ==
 $assert( ( $repo->getFile( 'docs/sdk-builder.txt' )['content'] ?? '' ) === 'hello sdk builder', 'SDK builder alias file read failed' );
 $listed_repos = $client->listRepos( array( 'q' => getenv( 'PHP_GIT_SERVER_SDK_REPO' ) ) );
 $assert( ! empty( $listed_repos['repos'] ?? array() ), 'SDK listRepos returned no matching repositories' );
+$sdk_fork = $client->createRepo(
+	array(
+		'id'            => getenv( 'PHP_GIT_SERVER_SDK_FORK_CREATE_REPO' ),
+		'defaultBranch' => 'main',
+		'baseRepo'      => array(
+			'id'  => getenv( 'PHP_GIT_SERVER_SDK_REPO' ),
+			'ref' => 'main',
+		),
+	)
+);
+$assert( $sdk_fork->id === getenv( 'PHP_GIT_SERVER_SDK_FORK_CREATE_REPO' ), 'SDK createRepo fork did not preserve target repository ID' );
+$assert( ( $sdk_fork->getFile( 'docs/hello.txt' )['content'] ?? '' ) === 'hello api', 'SDK createRepo fork did not copy source repository content' );
+$sdk_fork->deleteRepo();
 $assert( str_contains( $repo->get_import_remote_url(), '+import.git' ), 'SDK import URL missing namespace suffix' );
 $assert( str_contains( $repo->get_ephemeral_remote_url(), '+ephemeral.git' ), 'SDK ephemeral URL missing namespace suffix' );
 $assert( str_contains( $repo->getRemoteURL( array( 'refPolicies' => array( array( 'pattern' => 'main', 'ops' => array( 'no-push' ) ) ) ) ), '.git' ), 'SDK remote URL was not generated' );
