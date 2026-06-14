@@ -2736,6 +2736,40 @@ lfs_missing_oid="$(printf 'missing lfs object' | sha256sum | awk '{print $1}')"
 grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
 [[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
 
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-H 'Accept: application/vnd.git-lfs+json')" == "501" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{"path":"assets/client.bin"}')" == "501" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/verify" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{}')" == "501" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
+
+[[ "$(status_code "$base_url/$api_repo_id/info/lfs/locks/lock-1/unlock" \
+	-D "$git_headers" \
+	-u "auth:$key" \
+	-X POST \
+	-H 'Content-Type: application/vnd.git-lfs+json' \
+	-d '{}')" == "501" ]]
+grep -qi '^Content-Type: application/vnd.git-lfs+json' "$git_headers"
+[[ "$(json_value message < "$tmp_root/response.txt")" == "lfs method not implemented" ]]
+
 [[ "$(status_code "$base_url/$api_repo_id/info/lfs/objects/batch" \
 	-D "$git_headers" \
 	-u "auth:$key" \

@@ -719,6 +719,10 @@ class HttpApiServer {
 			$this->lfs_json( $response, 200, $this->store->lfs_batch( $repo_id, $body['operation'] ?? 'download', $body['objects'] ?? array(), $base, $body ) );
 			return;
 		}
+		if ( preg_match( '#/locks(?:/[^/]+/unlock|/verify)?$#', $path ) ) {
+			$this->authenticate( $request, $repo_id, 'GET' === $method ? 'git:read' : 'git:write' );
+			throw new ApiError( 'lfs method not implemented', 501 );
+		}
 		if ( preg_match( '#/objects/([0-9a-f]{64})$#', $path, $matches ) ) {
 			if ( 'PUT' === $method ) {
 				$this->authenticate( $request, $repo_id, 'git:write' );
